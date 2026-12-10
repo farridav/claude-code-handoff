@@ -1,0 +1,4 @@
+{
+  "description": "Handoff: session.start registers /handoff; command.run runs hooks/handoff.sh to move the session's git work and transcript over ssh and resume it there with Remote Control on, or asks to continue in the cloud when no peer answers",
+  "modules": ["./register.tsx"]
+}

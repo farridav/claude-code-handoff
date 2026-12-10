@@ -1,0 +1,20 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "claude-code-handoff",
+  "description": "Claude Code mods for moving sessions between machines",
+  "owner": {
+    "name": "farridav"
+  },
+  "plugins": [
+    {
+      "name": "handoff",
+      "description": "Move a Claude Code session to another machine with /handoff: its git work and whole conversation go over ssh and it resumes there with Remote Control on, or continues in the cloud when no machine answers",
+      "author": {
+        "name": "farridav"
+      },
+      "category": "productivity",
+      "homepage": "https://github.com/farridav/claude-code-handoff",
+      "source": "./"
+    }
+  ]
+}
