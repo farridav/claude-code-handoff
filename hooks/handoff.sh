@@ -15,8 +15,10 @@
 set -euo pipefail
 
 TS="$(date +%Y%m%d-%H%M%S)"
+# One ssh connection reused for the whole handoff, its socket somewhere only this user can reach.
+mkdir -p -m 700 "$HOME/.ssh/handoff"
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=5
-          -o ControlMaster=auto -o ControlPath=/tmp/handoff-ssh-%r@%h:%p -o ControlPersist=60)
+          -o ControlMaster=auto -o "ControlPath=$HOME/.ssh/handoff/%C" -o ControlPersist=60)
 export GIT_SSH_COMMAND="ssh ${SSH_OPTS[*]}"
 RSYNC=(rsync -a -e "ssh ${SSH_OPTS[*]}")
 
@@ -318,14 +320,15 @@ while True:
         sys.exit(1)
     cwd = os.path.dirname(cwd)
 '
-if ! on_peer "python3 -c $(q "$TRUST_PY") $(q "$PCWD")" && python3 -c "$TRUST_PY" "$CWD"; then
+# Never the home folder the resume falls back to when the working folder is missing there.
+if [ -z "$CWD_NOTE" ] && ! on_peer "python3 -c $(q "$TRUST_PY") $(q "$PCWD")" && python3 -c "$TRUST_PY" "$CWD"; then
   on_peer "python3 -c $(q "$TRUST_PY") $(q "$PCWD") set" && ok "trusted $PCWD on $PEER, as $CWD is trusted here"
 fi
 
 cyan "Resuming on $PEER"
 # A file, as on_peer's stdin carries the script.
 tmp=$(mktemp); printf '%s\n' "$BRIEFING" > "$tmp"; "${RSYNC[@]}" "$tmp" "$PEER:$bf"; rm -f "$tmp"
-if ! out=$(on_peer "cd $(q "$PCWD") && PATH=\$HOME/.local/bin:\$PATH claude --bg --resume $(q "$SID") --remote-control $(q "↪ $TITLE") \"\$(cat $(q "$bf"))\"" 2>&1); then
+if ! out=$(on_peer "cd $(q "$PCWD") && PATH=\$HOME/.local/bin:\$PATH claude --bg --resume $(q "$SID") --name $(q "↪ $TITLE") --remote-control $(q "↪ $TITLE") \"\$(cat $(q "$bf"))\"" 2>&1); then
   sed 's/^/  /' <<<"$out"
   grep -q 'not trusted' <<<"$out" &&
     die "$PCWD isn't trusted on $PEER, and $CWD isn't trusted here either. Open it once in Claude there and accept the prompt, then run /handoff again: it picks up where this left off."
