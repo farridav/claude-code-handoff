@@ -1,6 +1,6 @@
 # The Claude Code release the checks run on. Bump it when a new release
 # changes the mod API, after `make check test` pass locally on that release.
-CLAUDE_CODE_VERSION ?= 2.1.317
+CLAUDE_CODE_VERSION ?= 2.1.335
 PLUGIN := handoff
 VERSION ?=
 
