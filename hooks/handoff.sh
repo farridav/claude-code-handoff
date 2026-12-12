@@ -26,6 +26,8 @@ cyan(){ printf '\n== %s ==\n' "$*"; }
 ok(){   printf '[ok] %s\n' "$*"; }
 die(){  printf '[error] %s\n' "$*" >&2; exit 1; }
 q(){ printf '%q' "$1"; }
+# item STATE NAME DETAIL: one thing that moves, for the pane to list. STATE is ok, warn or fail. The mod keeps these lines out of the text.
+item(){ printf '@%s\t%s\t%s\n' "$1" "$2" "$3"; }
 on_peer(){ ssh "${SSH_OPTS[@]}" "$PEER" 'bash -s' <<<"$1"; }   # script on stdin: no quoting games
 # Claude Code names a project's transcript folder after its path, every non-alphanumeric a dash.
 encode(){ printf '%s' "$1" | sed 's/[^A-Za-z0-9]/-/g'; }
@@ -129,7 +131,8 @@ tip=$shead
 
 if [ -z "$have" ]; then
   echo "INFO commit ${shead:0:8} not here yet, would arrive as $ref"
-  [ "$br" != - ] && echo "INFO then: create or fast-forward $br if possible (currently on $cur$([ -n "$clean" ] || echo ", with local changes"))"
+  kind=INFO; [ -z "$clean" ] && kind=PARK
+  [ "$br" != - ] && echo "$kind then: create or fast-forward $br if possible (currently on $cur$([ -n "$clean" ] || echo ", with local changes"))"
   [ "$work" = 1 ] && echo "INFO uncommitted work: applied only if clean and on that commit, else parked"
   exit 0
 fi
@@ -165,7 +168,7 @@ if [ "$work" = 1 ]; then
   if [ -n "$dry" ]; then
     after=$(git rev-parse HEAD); [ "$cur" = "$br" ] && after=$nb
     if [ -n "$clean" ] && [ "$after" = "$tip" ]; then echo "INFO would apply the session uncommitted changes"
-    else echo "INFO would park the session uncommitted changes (not clean / not on ${tip:0:8})"; fi
+    else echo "PARK would park the session uncommitted changes (not clean / not on ${tip:0:8})"; fi
   elif [ -n "$clean" ] && [ "$(git rev-parse HEAD)" = "$tip" ]; then
     if [ -s "$box/changes.patch" ] && ! git apply --whitespace=nowarn "$box/changes.patch"; then
       echo "PARK the session uncommitted changes did not apply; they are in $box/changes.patch"
@@ -194,7 +197,8 @@ handoff_repo(){  # TOP SHEAD SBR SDIRTY
     local out
     if ! out=$(git -C "$top" push -q --no-verify "$PEER:$ptop" "+HEAD:$ref" 2>&1); then
       echo "      ! could not transfer commits: $out"
-      REPORT+=("    ! commits could NOT be transferred (git push failed); they are still only on $SELF_HOST"); return 0
+      REPORT+=("    ! commits could NOT be transferred (git push failed); they are still only on $SELF_HOST")
+      item fail "${top##*/}" "its commits could not be sent, so they are still only here"; return 0
     fi
     if [ $work = 1 ]; then
       local tmp; tmp=$(mktemp -d)
@@ -207,16 +211,19 @@ handoff_repo(){  # TOP SHEAD SBR SDIRTY
     fi
   fi
 
-  local kind msg
+  local kind msg parked=""
   while read -r kind msg; do
     case "$kind" in
       OK)   echo "      ✓ $msg"; REPORT+=("    ✓ $msg") ;;
-      PARK) echo "      ! $msg"; REPORT+=("    ! $msg") ;;
+      PARK) echo "      ! $msg"; REPORT+=("    ! $msg"); parked=${parked:-$msg} ;;
       *)    echo "      · $msg"; REPORT+=("    · $msg") ;;
     esac
   done < <(on_peer "set -- $(q "$ptop") $(q "$ref") $(q "$sbr") $(q "$shead") $(q "$box") $work $(q "$DRY"); $apply_script" 2>&1 || true)
+  if [ -n "$parked" ]; then item warn "${top##*/}" "$parked"
+  else item ok "${top##*/}" "$sbr$([ $work = 1 ] && echo ", $sdirty uncommitted")"; fi
 }
 
+item ok "Whole conversation" "$(wc -c < "$TX" | numfmt --to=iec)B"
 cyan "Repos this session worked in"
 tops=()
 while read -r t; do [ -n "$t" ] && tops+=("$t"); done < <(bash -c "$touched_scan" _ "$CWD" "$TX")
@@ -243,13 +250,15 @@ else
         on_peer "git init -q $(q "$ptop")${origin:+ && git -C $(q "$ptop") remote add origin $(q "$origin")}"
       fi
       REPORT+=("- $ptop: was not here, so it was created from the session's branch${origin:+, origin set}; other branches aren't here.")
-      [ -z "$DRY" ] && handoff_repo "$top" "$shead" "$sbr" "$sdirty"
+      if [ -z "$DRY" ]; then handoff_repo "$top" "$shead" "$sbr" "$sdirty"
+      else item ok "${top##*/}" "$sbr, new there$([ "$sdirty" = 0 ] || echo ", $sdirty uncommitted")"; fi
       continue
     fi
     IFS=$'\t' read -r dhead dbr _ dhash <<<"${D[$ptop]}"
     if [ "$shead" = "$dhead" ] && { [ "$sdirty" = 0 ] || [ "$shash" = "$dhash" ]; }; then
       echo "  $ptop: already identical ($sbr @ ${shead:0:8})"
       REPORT+=("- $ptop: already identical here ($dbr @ ${dhead:0:8}).")
+      item ok "${top##*/}" "$sbr, already the same there"
       continue
     fi
     handoff_repo "$top" "$shead" "$sbr" "$sdirty"

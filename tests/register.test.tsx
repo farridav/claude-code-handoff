@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { parseArgs } from '../hooks/register'
+import { parseArgs, parseOutput } from '../hooks/register'
 
 const ran = (exitCode: number, stdout: string) => ({
   value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
@@ -13,7 +13,14 @@ function host(on: On, exitCode: number, stdout = '== Done ==') {
   const prompts: string[] = []
   const toasts: string[] = []
   const clock = mock.clock(on)
-  on('process.run', (_, e) => (calls.push([...e.argv]), ran(exitCode, stdout)))
+  on('process.run', (_, e) => {
+    calls.push([...e.argv])
+    // The pane's peer check: this machine is `desktop`, `laptop` answers and `nas` is asleep.
+    if (e.argv[0] === 'hostname') return ran(0, 'desktop\n')
+    if (e.argv[0] === 'ssh') return e.argv.includes('nas') ? ran(255, '') : ran(0, `${e.argv.at(-2) === 'laptop' ? 'laptop.lan' : 'desktop'}\n`)
+    return ran(exitCode, stdout)
+  })
+  on('ui.open', () => ({ value: { isPlaced: true } }))
   on('prompt.submit', (_, e) => (prompts.push(e.text), { text: e.text }))
   on('ui.toast', (_, e) => (toasts.push(e.text), { value: undefined }))
   on('ui.status', () => ({ value: undefined }))
@@ -80,5 +87,73 @@ describe('/handoff', () => {
     const result = await $.command.run(run(''))
     expect(calls).toEqual([])
     expect(result.text).toMatch(/No peers set/)
+  })
+})
+
+const PANE = {
+  plugin: 'handoff',
+  component: 'Pane',
+  requestId: 'handoff',
+  props: { title: 'Handoff', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+} as const
+
+describe('the pane', () => {
+  test('bare /handoff opens it and checks each peer', { options: { peers: 'desktop, laptop, nas' } }, async ($, on) => {
+    const { calls } = host(on, 0)
+    await $.session.start({ cwd: '/home/sam/ws', surface: 'desktop', isInteractive: true })
+    const result = await $.command.run(run(''))
+    expect(result.text).toMatch(/Handoff pane/)
+    expect(calls.some(argv => argv[0] === 'bash')).toBe(false)
+
+    for (const surface of ['terminal', 'desktop'] as const) {
+      const ui = await $.ui.mount({ ...PANE, surface })
+      // Refresh waits on the check the command started, as a second ask joins the first.
+      await ui.press({ key: 'refresh' })
+      expect(await ui.find({ type: 'Text', text: surface === 'terminal' ? / · 1 of 2 machines ready$/ : /^1 of 2 machines ready$/ })).toBeDefined()
+      expect(await ui.find({ type: 'Text', text: /^This machine$/ })).toBeDefined()
+      expect(await ui.find({ type: 'Text', text: /^No answer$/ })).toBeDefined()
+      expect((await ui.find({ key: 'preview:laptop' }))?.props.label).toBe(surface === 'desktop' ? 'Preview what moves' : 'preview')
+      for (const name of ['desktop', 'nas']) expect(await ui.find({ key: `preview:${name}` })).toBeUndefined()
+      await ui.unmount()
+    }
+  })
+
+  test('it opens with the session when peers are set', { options: { peers: 'laptop' } }, async ($, on) => {
+    const { calls } = host(on, 0)
+    await $.session.start({ cwd: '/home/sam/ws', surface: 'desktop', isInteractive: true })
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    expect(await ui.find({ key: 'preview:laptop' })).toBeDefined()
+    expect(calls.some(argv => argv[0] === 'bash')).toBe(false)
+    await ui.unmount()
+  })
+
+  test('a preview lists what moves, and only then offers the handoff', { options: { peers: 'laptop' } }, async ($, on) => {
+    const { calls } = host(on, 0, '@ok\tWhole conversation\t2.4MB\n@warn\twebsite\twould park the changes\n== Done ==')
+    await $.session.start({ cwd: '/home/sam/ws', surface: 'desktop', isInteractive: true })
+    await $.command.run(run(''))
+    const runs = () => calls.filter(argv => argv[0] === 'bash').map(argv => argv.slice(5))
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    expect(await ui.find({ key: 'handoff' })).toBeUndefined()
+
+    await ui.press({ key: 'preview:laptop' })
+    expect(runs()).toEqual([['laptop', '--dry-run']])
+    expect(await ui.find({ type: 'Text', text: /^What moves to laptop$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^would park the changes$/ })).toBeDefined()
+
+    await ui.press({ key: 'handoff' })
+    expect(runs().at(-1)).toEqual(['laptop'])
+    expect(await ui.find({ type: 'Text', text: /^Handed off to laptop$/ })).toBeDefined()
+    expect(await ui.find({ key: 'handoff' })).toBeUndefined()
+    await ui.unmount()
+  })
+})
+
+describe('parseOutput', () => {
+  test('parts what moves and why it stopped from the text to read', () => {
+    expect(parseOutput("== Repos ==\n@ok\tapi\tmain, 3 uncommitted\n\n  api: fine\n[error] couldn't resume it\n")).toEqual({
+      text: "== Repos ==\n  api: fine\n[error] couldn't resume it",
+      items: [{ state: 'ok', name: 'api', detail: 'main, 3 uncommitted' }],
+      errors: ["couldn't resume it"],
+    })
   })
 })
