@@ -9,6 +9,7 @@
   "repository": "https://github.com/farridav/claude-code-handoff",
   "license": "MIT",
   "keywords": ["handoff", "ssh", "remote-control", "sessions", "laptop", "desktop"],
+  "types": "./types/index.d.ts",
   "userConfig": {
     "peers": {
       "type": "string",
