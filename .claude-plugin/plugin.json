@@ -1,6 +1,6 @@
 {
   "name": "handoff",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Move a Claude Code session to another machine with /handoff: its git work and whole conversation go over ssh and it resumes there with Remote Control on, or continues in the cloud when no machine answers",
   "author": {
     "name": "farridav"
@@ -8,7 +8,14 @@
   "homepage": "https://github.com/farridav/claude-code-handoff",
   "repository": "https://github.com/farridav/claude-code-handoff",
   "license": "MIT",
-  "keywords": ["handoff", "ssh", "remote-control", "sessions", "laptop", "desktop"],
+  "keywords": [
+    "handoff",
+    "ssh",
+    "remote-control",
+    "sessions",
+    "laptop",
+    "desktop"
+  ],
   "types": "./types/index.d.ts",
   "userConfig": {
     "peers": {
