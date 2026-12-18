@@ -164,6 +164,7 @@ describe('teleport', () => {
     await ui.press({ key: 'take:laptop:def-456' })
     const argv = calls.find(call => call[0] === 'bash')
     expect(argv?.slice(0, 2)).toEqual(['bash', '-c'])
+    expect(argv?.filter(word => word === 'ssh')).toEqual(['ssh'])
     expect(argv?.at(-2)).toBe('laptop')
     expect(argv?.at(-1)).toContain("bash \"$f\" 'def-456' '-' '/home/sam/shop' 'laptop' '--teleport=desktop'")
     expect(await ui.find({ type: 'Text', text: /^Teleported Checkout here$/ })).toBeDefined()

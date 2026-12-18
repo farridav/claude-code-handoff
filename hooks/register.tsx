@@ -153,16 +153,18 @@ async function teleport($: EngineInterface, peer: string, session: RemoteSession
     const args = [session.id, '-', session.cwd, ...configured, `--teleport=${stdout.trim()}`].map(quote).join(' ')
     // Sent rather than run from the peer's own copy, which may be older; a file, as the script's ssh calls read stdin.
     const remote = `f=$(mktemp); cat > "$f"; bash "$f" ${args}; s=$?; rm -f "$f"; exit $s`
-    return $.process.run(['bash', '-c', 's=$1; shift; exec ssh "$@" < "$s"', 'teleport', `${$.plugin.root}/hooks/handoff.sh`, ...SSH_CHECK, peer, remote], {
+    return $.process.run(['bash', '-c', 's=$1; shift; exec "$@" < "$s"', 'teleport', `${$.plugin.root}/hooks/handoff.sh`, ...SSH_CHECK, peer, remote], {
       timeoutMs: TIMEOUT_MS,
     })
   }).finally(() => {
     isRunning = false
     $.ui.status(undefined)
   })
-  const { items, errors } = parseOutput(`${result.stdout}\n${result.stderr}`)
+  const { text, items, errors } = parseOutput(`${result.stdout}\n${result.stderr}`)
   if (result.exitCode !== 0) {
-    await record('failed', items, errors.length ? errors : [`It stopped partway (exit ${result.exitCode}).`])
+    // ssh's own failures (exit 255) come without an [error] line; its last words say why.
+    const reason = text.trim().split('\n').at(-1) || `exit ${result.exitCode}`
+    await record('failed', items, errors.length ? errors : [`It stopped partway: ${reason}`])
     return
   }
   await record('done', items, errors)
