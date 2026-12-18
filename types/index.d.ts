@@ -5,6 +5,8 @@ export type RemoteSession = {
   cwd: string
   /** `idle`, `blocked` and the like, in its own words. */
   state: string
+  /** Where its transcript is on the peer. */
+  transcript: string
 }
 
 /** A peer from the settings, and whether it answered over ssh. */

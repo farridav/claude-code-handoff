@@ -1,10 +1,20 @@
 # handoff
 
-Carry on a Claude Code session from another machine. The Handoff pane lists the sessions open on your other machines, and one click turns Remote Control on for one of them. Then it's in this machine's Claude app under Remote Control, and on claude.ai/code. The session stays where it is, with its files, git and tools.
+Carry on a Claude Code session from another machine. The Handoff pane lists the sessions open on your other machines. For each one, either turn Remote Control on, so it stays where it is and you drive it from here, or teleport it, so a new session here takes it over and the other machine can sleep.
 
 ## Overview
 
-The Handoff pane opens when the session starts, once you've set your peers. It asks each machine over ssh for the sessions open there: in its Claude app, in a terminal, or in the background. Each one has a Remote Control action (the broadcast icon; `remote` in a terminal).
+The Handoff pane opens when the session starts, once you've set your peers. It asks each machine over ssh for the sessions open there: in its Claude app, in a terminal, or in the background. Each one has two actions.
+
+**Teleport** (the download arrow; `teleport` in a terminal) copies its conversation into `~/.claude/handoff/imports/` and opens a new session in this machine's Claude app, in the same folder here, with a takeover briefing in its prompt box. Send it, and the new session:
+
+- reads the old conversation from the end back, until it knows what was happening and what's next;
+- brings the git work over (fetching the branch over ssh, and applying uncommitted changes only onto a clean checkout on the same commit), asking before it switches branches or touches local changes;
+- says what else is missing here (env files, config, credentials, services), recaps, and offers to stop the old session, once you say so.
+
+It's a real session in the app, not a copy of the old one: it knows what it read, and the old conversation stays there to read again. The briefing is left for you to send, as the app's links don't send prompts themselves.
+
+**Remote Control** (the broadcast icon; `remote` in a terminal) turns it on for that session where it is.
 
 - **Nothing moves.** A running session can't have Remote Control switched on from outside it, so it's stopped and resumed in place, under the same name with its whole conversation, as a background session with Remote Control on.
 - **Only what can be resumed is listed.** A session whose transcript has been cleared is left out.
@@ -28,11 +38,12 @@ Each machine is a block of its own. One that doesn't answer within 5 seconds (as
 
 - The resumed session is a background one, so it shows in `claude agents` on its machine, and `claude attach <id>` opens it in a terminal there.
 - A session that was in the middle of a turn is stopped mid-turn.
-- Its machine has to stay awake for you to carry on with it.
+- With Remote Control, its machine has to stay awake for you to carry on with it. Teleport it if not.
+- A teleported session's folder here is the same path under your home folder. If there's none, it starts in your home folder and says where to clone the repo.
 
 ## Installation
 
-Install it on the machine you want to carry on from. At the prompt of a Claude Code session:
+Install it on the machine you want to carry on from, or on each machine if you go both ways. At the prompt of a Claude Code session:
 
 ```
 /plugin install handoff --marketplace farridav/claude-code-handoff
@@ -74,7 +85,7 @@ Then set **Peers** in the mod's settings. The other machines don't need the mod:
 | --- | --- |
 | `session.start` | Registers `/handoff` and, when peers are set, opens the pane and checks them |
 | `command.run` of `handoff` | Opens the pane and checks the machines again |
-| `ui.render` of the `handoff` `Pane` | Draws each machine's sessions with the Remote Control action |
+| `ui.render` of the `handoff` `Pane` | Draws each machine's sessions with Teleport and Remote Control |
 
 ## What it calls on `$`
 
@@ -86,11 +97,13 @@ Then set **Peers** in the mod's settings. The other machines don't need the mod:
 | --- | --- | --- |
 | `hostname` | Here | On each check, to know which peer is this machine |
 | `ssh <peer> hostname; claude agents --json` | The peer | On each check: its name and open sessions, less those with no transcript (`python3`) |
+| `scp <peer>:<transcript>` | Here, on Teleport | Copies its conversation into `~/.claude/handoff/imports/` |
+| `powershell.exe Start-Process`, `open` or `xdg-open` | Here, on Teleport | Opens `claude://code/new?folder=…&q=…`: a new session with the briefing in its box |
 | `bash hooks/remote-control.sh <id>` | The peer, on Remote Control | Sent over ssh rather than run from a copy there |
 | `kill`, or `claude stop` and `claude rm` | The peer, on Remote Control | To stop the session. `claude rm` keeps its conversation, and drops the options a background session started with |
 | `claude --bg --resume <id> --remote-control` | The peer, on Remote Control | To resume it in place with Remote Control on |
 
-Nothing on this machine is changed.
+Nothing on this machine is changed but the copy in `~/.claude/handoff/imports/`. Teleport changes nothing on the other machine; what the new session does there, it asks you first.
 
 ## Developing
 

@@ -1,9 +1,11 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { parseSessions } from '../hooks/register'
+import { briefing, parseSessions } from '../hooks/register'
 
-const AGENTS = JSON.stringify([{ pid: 42, cwd: '/home/sam/shop', kind: 'interactive', sessionId: 'def-456', name: 'Checkout', status: 'idle' }])
+const TRANSCRIPT = '/home/sam/.claude/projects/-home-sam-shop/def-456.jsonl'
+const AGENTS = JSON.stringify([{ pid: 42, cwd: '/home/sam/shop', kind: 'interactive', sessionId: 'def-456', name: 'Checkout', status: 'idle', transcript: TRANSCRIPT }])
+const SESSION = { id: 'def-456', name: 'Checkout', cwd: '/home/sam/shop', state: 'idle', transcript: TRANSCRIPT }
 
 const ran = (exitCode: number, stdout: string) => ({
   value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
@@ -20,6 +22,8 @@ function host(on: On, exitCode = 0, stdout = '[ok] Checkout is running on laptop
   on('process.run', (_, e) => {
     calls.push([...e.argv])
     if (e.argv[0] === 'hostname') return ran(0, 'desktop\n')
+    // Teleport's copy prints where the transcript went and the folder here; the opener prints nothing.
+    if (e.argv[0] === 'sh') return ran(0, e.argv[3] === 'import' ? '/home/me/.claude/handoff/imports/def-456.jsonl\n/home/me/shop\n' : '')
     if (e.argv[0] === 'ssh') {
       const peer = e.argv.at(-2)
       if (peer === 'nas') return ran(255, '')
@@ -96,9 +100,35 @@ describe('remote control', () => {
   })
 })
 
+describe('teleport', () => {
+  test('copies the transcript, then opens a new session here with the briefing in its box', { options: { peers: 'laptop' } }, async ($, on) => {
+    const { calls, toasts } = host(on)
+    await $.session.start(start)
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    await ui.press({ key: 'refresh' })
+    await ui.press({ key: 'teleport:laptop:def-456' })
+    const [copy, open] = calls.filter(call => call[0] === 'sh')
+    expect(copy?.slice(3)).toEqual(['import', 'laptop', TRANSCRIPT, 'def-456', '/home/sam/shop'])
+    const link = new URL(open?.at(-1) ?? '')
+    expect(link.protocol + link.host + link.pathname).toBe('claude:code/new')
+    expect(link.searchParams.get('folder')).toBe('/home/me/shop')
+    expect(link.searchParams.get('q')).toBe(briefing('laptop', SESSION, '/home/me/.claude/handoff/imports/def-456.jsonl', '/home/me/shop'))
+    expect(toasts[0]).toMatch(/^A new session is open/)
+    await ui.unmount()
+  })
+
+  test('the briefing points at the copy, the git work there and the stop, and asks first', () => {
+    const text = briefing('laptop', SESSION, '/home/me/imports/def-456.jsonl', '/home/me/shop')
+    expect(text).toContain('copied to /home/me/imports/def-456.jsonl')
+    expect(text).toContain("`ssh laptop git -C '/home/sam/shop' status -sb`")
+    expect(text).toContain('git fetch laptop:/home/sam/shop <branch>')
+    expect(text).toContain('Only stop it once I say so.')
+  })
+})
+
 describe('parseSessions', () => {
   test('reads claude agents --json, and nothing from anything else', () => {
-    expect(parseSessions(AGENTS)).toEqual([{ id: 'def-456', name: 'Checkout', cwd: '/home/sam/shop', state: 'idle' }])
+    expect(parseSessions(AGENTS)).toEqual([SESSION])
     expect(parseSessions('zsh: command not found: claude')).toEqual([])
   })
 })

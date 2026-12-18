@@ -1,4 +1,6 @@
-# Remote Control for a session on another machine, instead of moving sessions
+# Teleport or Remote Control for a session on another machine
+
+- Teleport on a remote session copies its transcript here and opens `claude://code/new?folder=…&q=<briefing>`: a new session in this machine's Claude app, with a takeover briefing in its box for you to send. The new session reads the old conversation, brings the git work over itself, asking first, and offers to stop the old one. It's a real app session, which a resumed transcript never was, and the other machine can then sleep.
 
 - The mod no longer moves sessions. `hooks/handoff.sh`, Preview, the Hand off button, `/handoff <peer>` and the cloud fallback are gone: turning Remote Control on for a session where it is gives the same reach with nothing moved, and the desktop app already has a Remote Control toggle for its own sessions. What's lost: the other machine can't sleep while you carry on.
 - `/handoff` now only opens the pane. Each machine is a block of its sessions, from one ssh per check (hostname and sessions together).
@@ -25,7 +27,8 @@ sequenceDiagram
 
 | File | Change | Reason |
 | --- | --- | --- |
-| `hooks/handoff.sh` | Removed | Nothing moves any more |
+| `hooks/handoff.sh` | Removed | The new session does the git work itself, in the open |
+| `hooks/register.tsx` | Teleport: copy, then the link with the briefing | A native session with one click and Enter |
 | `hooks/register.tsx` | Rewritten round the sessions: the handoff, its run state and the cloud prompt are gone | Most of the file was the handoff |
 | `docs/images/` | Removed | They showed the handoff; new screenshots to come |
 | `README.md`, `SECURITY.md`, `CONTRIBUTING.md`, manifests | Describe Remote Control only | |

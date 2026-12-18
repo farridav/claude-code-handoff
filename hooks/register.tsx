@@ -8,11 +8,24 @@ const PANE = 'handoff'
 const TITLE = 'Handoff'
 const SSH = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5']
 
-/** A peer's hostname, then its open sessions as JSON, less any whose transcript has been cleared, as there's nothing of them to resume. */
+/** A peer's hostname, then its open sessions as JSON with their transcripts, less any whose transcript has been cleared. */
 const PEER_CHECK =
   'hostname; PATH=$HOME/.local/bin:$PATH claude agents --json | python3 -c \'' +
   'import glob, json, os, sys; home = os.path.expanduser("~"); ' +
-  'print(json.dumps([a for a in json.load(sys.stdin) if glob.glob(f"{home}/.claude/projects/*/{a.get(\"sessionId\")}.jsonl")]))\''
+  'print(json.dumps([dict(a, transcript=t[0]) for a in json.load(sys.stdin) ' +
+  'for t in [glob.glob(f"{home}/.claude/projects/*/{a.get(\"sessionId\")}.jsonl")] if t]))\''
+
+/**
+ * Copies a peer's transcript into ~/.claude/handoff/imports/ and prints where it went, then the same folder here
+ * (the path under the home folder) or the home folder when there's none.
+ */
+const IMPORT =
+  'set -e; d="$HOME/.claude/handoff/imports"; mkdir -p "$d"; ' +
+  'scp -q -o BatchMode=yes -o ConnectTimeout=5 "$1:$2" "$d/$3.jsonl"; ' +
+  'p="$HOME/${4#/*/*/}"; [ -d "$p" ] || p=$HOME; printf "%s\\n%s\\n" "$d/$3.jsonl" "$p"'
+
+/** Opens a link in the Claude app: Windows' own opener under WSL, else the system's. */
+const OPEN = 'if command -v powershell.exe >/dev/null; then powershell.exe -NoProfile -Command "Start-Process \'$1\'"; elif command -v open >/dev/null; then open "$1"; else xdg-open "$1"; fi'
 
 // Bump a shape tag when its type changes: it declines what an older version stored.
 const peersAtom = atom({ plugin: 'handoff', key: 'peers' } as const, [], { shape: 'peers-3' })
@@ -25,7 +38,15 @@ export function parseSessions(json: string): RemoteSession[] {
     if (!Array.isArray(agents)) return []
     return agents.flatMap((agent: Record<string, unknown>) =>
       typeof agent.sessionId === 'string'
-        ? [{ id: agent.sessionId, name: String(agent.name ?? agent.sessionId), cwd: String(agent.cwd ?? ''), state: String(agent.status ?? agent.state ?? '') }]
+        ? [
+            {
+              id: agent.sessionId,
+              name: String(agent.name ?? agent.sessionId),
+              cwd: String(agent.cwd ?? ''),
+              state: String(agent.status ?? agent.state ?? ''),
+              transcript: String(agent.transcript ?? ''),
+            },
+          ]
         : [],
     )
   } catch {
@@ -93,6 +114,41 @@ async function remoteControl($: EngineInterface, peer: string, session: RemoteSe
   $.ui.toast(`Remote Control is on for ${session.name}. Open it from Remote Control in the Claude app, or claude.ai/code.`)
 }
 
+/** The new session's first prompt: it takes over from the old one, which is still running there. */
+export function briefing(peer: string, session: RemoteSession, transcript: string, folder: string): string {
+  const there = `ssh ${peer} git -C ${quote(session.cwd)}`
+  return [
+    `[Teleport] Take over the session "${session.name}", which is running on ${peer} in ${session.cwd}. You're its successor here.`,
+    `Its whole conversation is copied to ${transcript} (JSONL, one message per line). Read it from the end back until you know what it was doing, what's decided and what's next.`,
+    `Then bring its git work into ${folder}: see where it is with \`${there} status -sb\` and \`${there} log --oneline -5\`, fetch its branch with \`git fetch ${peer}:${session.cwd} <branch>\`, and apply its uncommitted changes (\`${there} diff --binary HEAD\`, plus untracked files) only onto a clean checkout on the same commit. Ask me before switching branches or touching local changes. If the repo isn't here, say so and suggest where to clone it.`,
+    `Check what else the work leans on (env files, local config, credentials, services) and say what's missing.`,
+    `Then give me a short recap and the next step, and offer to stop the old session: \`ssh ${peer} claude agents --json\` gives its pid (kill it) or, for a background one, its id (claude stop). Only stop it once I say so.`,
+  ].join('\n\n')
+}
+
+/** Copies a session's transcript from a peer, then opens a new session here with a briefing in its prompt box, for you to send. */
+async function teleport($: EngineInterface, peer: string, session: RemoteSession): Promise<void> {
+  if (isRunning) return void $.ui.toast('Already busy with a session.')
+  isRunning = true
+  $.ui.status(`Copying ${session.name} from ${peer}…`)
+  try {
+    const copied = await $.process.run(['sh', '-c', IMPORT, 'import', peer, session.transcript, session.id, session.cwd], { timeoutMs: 120_000 })
+    const [transcript, folder] = copied.stdout.split('\n')
+    if (copied.exitCode !== 0 || !transcript || !folder) {
+      return void $.ui.toast(`Couldn't copy its conversation: ${copied.stderr.trim().split('\n').at(-1) || `exit ${copied.exitCode}`}`)
+    }
+    // encodeURIComponent leaves ' alone, which would end the quoted link in the Windows opener.
+    const encode = (value: string) => encodeURIComponent(value).replaceAll("'", '%27')
+    const link = `claude://code/new?folder=${encode(folder)}&q=${encode(briefing(peer, session, transcript, folder))}`
+    const opened = await $.process.run(['sh', '-c', OPEN, 'open', link], { timeoutMs: 30_000 })
+    if (opened.exitCode !== 0) return void $.ui.toast(`Couldn't open a new session: ${opened.stderr.trim() || `exit ${opened.exitCode}`}`)
+    $.ui.toast(`A new session is open with the takeover in its prompt box. Send it to take over ${session.name}.`)
+  } finally {
+    isRunning = false
+    $.ui.status(undefined)
+  }
+}
+
 export const register: Register = (on, options) => {
   configured = String(options.peers ?? '').split(/[\s,]+/).filter(Boolean)
 
@@ -144,6 +200,13 @@ export const register: Register = (on, options) => {
                     </Text>
                   </Box>
                   {actions([
+                    {
+                      key: `teleport:${peer.name}:${session.id}`,
+                      icon: 'download',
+                      label: 'Teleport: a new session here takes it over',
+                      word: 'teleport',
+                      onPress: () => void teleport($, peer.name, session),
+                    },
                     {
                       key: `remote:${peer.name}:${session.id}`,
                       icon: 'broadcast',
