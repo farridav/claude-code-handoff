@@ -12,6 +12,12 @@ const TIMEOUT_MS = 10 * 60 * 1000
 /** The script's own ssh options for a peer check, so a peer that answers here answers there. */
 const SSH_CHECK = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5']
 
+/** The peer's open sessions, less any whose transcript has been cleared, as there's nothing of them to move. */
+const LIST_SESSIONS =
+  'PATH=$HOME/.local/bin:$PATH claude agents --json | python3 -c \'' +
+  'import glob, json, os, sys; home = os.path.expanduser("~"); ' +
+  'print(json.dumps([a for a in json.load(sys.stdin) if glob.glob(f"{home}/.claude/projects/*/{a.get(\"sessionId\")}.jsonl")]))\''
+
 const CLOUD_PROMPT =
   "I'm handing this session off to another machine, but none of my handoff peers answered over ssh. " +
   'Continue this session in the cloud so I can pick it up from there; commit what needs committing first.'
@@ -82,7 +88,7 @@ function checkPeers($: EngineInterface): Promise<void> {
         const host = hosts[at] ?? ''
         if (!host) return { name, status: 'unreachable', host: null, sessions: [] }
         if (host === self) return { name, status: 'self', host, sessions: [] }
-        const agents = await hostname([...SSH_CHECK, name, 'PATH=$HOME/.local/bin:$PATH claude agents --json'])
+        const agents = await hostname([...SSH_CHECK, name, LIST_SESSIONS])
         return { name, status: 'ready', host, sessions: parseSessions(agents) }
       }),
     )

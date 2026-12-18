@@ -42,7 +42,10 @@ for a in "$@"; do
   case $a in --dry-run) DRY=1 ;; --teleport=*) TELEPORT=${a#*=} ;; *) PEERS+=("$a") ;; esac
 done
 if [ -n "$TELEPORT" ]; then
-  [ "$TX" = - ] && TX=$(ls "$HOME"/.claude/projects/*/"$SID.jsonl" 2>/dev/null | head -1)
+  if [ "$TX" = - ]; then
+    TX=$(ls "$HOME"/.claude/projects/*/"$SID.jsonl" 2>/dev/null | head -1 || true)
+    [ -n "$TX" ] || die "there's no conversation left for it on $(hostname): its transcript has been cleared"
+  fi
   # The taker's peers name this machine; this machine's own settings name the way back to it.
   PEERS+=($(python3 -c '
 import json, os, re
