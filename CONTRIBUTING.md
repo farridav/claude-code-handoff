@@ -21,11 +21,12 @@ You need [Claude Code](https://code.claude.com) with mods (function hooks) enabl
    ```
 
    Claude Code reloads the mod when you save a file, and writes its API types into `.claude-plugin/types/`.
-3. Make your change. Keep it readable: what runs on the other machine in `hooks/remote-control.sh`, and the pane in `hooks/register.tsx`. Try a script change on a throwaway session first.
+3. Make your change. Keep it readable: what runs on the other machine in `hooks/peer-check.sh` and `hooks/remote-control.sh`, and the pane in `hooks/register.tsx`. Try a script change on a throwaway session first.
 4. Add or update tests in `tests/`, and run the checks:
 
    ```sh
    make check      # validate the manifest, marketplace and hooks module
+   make lint       # shellcheck on the scripts
    make test       # the tests in tests/, against the engine
    make typecheck  # tsc, once the types are written
    ```

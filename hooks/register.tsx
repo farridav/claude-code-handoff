@@ -8,13 +8,6 @@ const PANE = 'handoff'
 const TITLE = 'Handoff'
 const SSH = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5']
 
-/** A peer's hostname, then its open sessions as JSON with their transcripts, less any whose transcript has been cleared. */
-const PEER_CHECK =
-  'hostname; PATH=$HOME/.local/bin:$PATH claude agents --json | python3 -c \'' +
-  'import glob, json, os, sys; home = os.path.expanduser("~"); ' +
-  'print(json.dumps([dict(a, transcript=t[0]) for a in json.load(sys.stdin) ' +
-  'for t in [glob.glob(f"{home}/.claude/projects/*/{a.get(\"sessionId\")}.jsonl")] if t]))\''
-
 /**
  * Copies a peer's transcript into ~/.claude/handoff/imports/ and prints where it went, then the same folder here
  * (the path under the home folder) or the home folder when there's none.
@@ -71,6 +64,15 @@ export function parseSessions(json: string): RemoteSession[] {
 /** One word for a remote shell, whatever it holds. */
 const quote = (word: string) => `'${word.replaceAll("'", "'\\''")}'`
 
+/**
+ * Runs a script from hooks/ on a peer over ssh, with its arguments. Sent rather than run from the peer's own copy,
+ * which may be older or missing. Read whole before it runs, so nothing in it reads it as input.
+ */
+const onPeer = ($: EngineInterface, peer: string, script: string, args: string[] = []) => [
+  'bash', '-c', 's=$1; shift; exec "$@" < "$s"', script, `${$.plugin.root}/hooks/${script}.sh`,
+  ...SSH, peer, ['bash -c "$(cat)"', script, ...args.map(quote)].join(' '),
+]
+
 // Module variables start over on a reload; session.start runs again then.
 /** Peers from the setting. */
 let configured: string[] = []
@@ -86,7 +88,7 @@ function checkPeers($: EngineInterface): Promise<void> {
         answer => (answer.exitCode === 0 ? answer.stdout : ''),
         () => '',
       )
-    const [self, answers] = await Promise.all([run(['hostname']), Promise.all(configured.map(name => run([...SSH, name, PEER_CHECK])))])
+    const [self, answers] = await Promise.all([run(['hostname']), Promise.all(configured.map(name => run(onPeer($, name, 'peer-check'))))])
     const peers = configured.map((name, at): Peer => {
       const [host = '', ...rest] = (answers[at] ?? '').split('\n')
       if (!host.trim()) return { name, status: 'unreachable', sessions: [] }
@@ -108,12 +110,8 @@ async function remoteControl($: EngineInterface, peer: string, session: RemoteSe
   if (isRunning) return void $.ui.toast('Already turning on Remote Control for a session.')
   isRunning = true
   $.ui.status(`Turning on Remote Control for ${session.name} on ${peer}…`)
-  // Sent rather than run from the peer's own copy, which may be older or missing. Read whole before it runs, so nothing in it reads it as input.
-  const remote = `bash -c "$(cat)" remote-control ${quote(session.id)}`
   const result = await $.process
-    .run(['bash', '-c', 's=$1; shift; exec "$@" < "$s"', 'remote-control', `${$.plugin.root}/hooks/remote-control.sh`, ...SSH, peer, remote], {
-      timeoutMs: 60_000,
-    })
+    .run(onPeer($, peer, 'remote-control', [session.id]), { timeoutMs: 60_000 })
     .finally(() => {
       isRunning = false
       $.ui.status(undefined)

@@ -96,7 +96,7 @@ Then set **Peers** in the mod's settings. The other machines don't need the mod:
 | Command | Where | When |
 | --- | --- | --- |
 | `hostname` | Here | On each check, to know which peer is this machine |
-| `ssh <peer> hostname; claude agents --json` | The peer | On each check: its name and open sessions, less those with no transcript (`python3`) |
+| `bash hooks/peer-check.sh` | The peer, on each check | Its name, then `claude agents --json`, less sessions with no transcript (`python3`). Sent over ssh rather than run from a copy there |
 | `scp <peer>:<transcript>` | Here, on Teleport | Copies its conversation into `~/.claude/handoff/imports/` |
 | `powershell.exe Start-Process`, `open` or `xdg-open` | Here, on Teleport | Opens `claude://code/new?folder=…&q=…`: a new session with the briefing in its box |
 | `bash hooks/remote-control.sh <id>` | The peer, on Remote Control | Sent over ssh rather than run from a copy there |
@@ -125,15 +125,17 @@ It loads as `handoff@inline`, with settings of its own. Set its peers with `echo
 | --- | --- |
 | `make deps` | Installs the Claude Code CLI version the checks run on (pinned in the Makefile) |
 | `make check` | `claude plugin validate .`: the manifest, the marketplace and the hooks module |
-| `make test` | `claude plugin test .`: the tests in `tests/`, run against the engine |
+| `make lint` | `shellcheck` on the scripts in `hooks/` and `tests/` |
+| `make test` | `claude plugin test .`: the tests in `tests/`, run against the engine, then `tests/peer-check.test.sh` |
 | `make typecheck` | `tsc -p .`, once Claude Code has written its API types into `.claude-plugin/types/`, which it does when it loads the mod |
 | `make package` | Zips the mod as `dist/handoff-v<version>.plugin` |
 
-CI (`.github/workflows/build.yml`) runs `deps`, `check`, `test` and `package` on every push and pull request to `main`.
+CI (`.github/workflows/build.yml`) runs `deps`, `check`, `lint`, `test` and `package` on every push and pull request to `main`.
 
-- `hooks/register.tsx` is the hooks module: `/handoff`, the pane and the peer check.
+- `hooks/register.tsx` is the hooks module: `/handoff`, the pane, and sending the scripts below to peers.
 - `hooks/ui.tsx` holds the pieces the pane is drawn with: the header, the tinted blocks and the icon buttons.
-- `hooks/remote-control.sh` is what runs on the other machine. Its `[error]` lines become the toast.
+- `hooks/peer-check.sh` runs on each other machine on every check: its hostname, then its open sessions as JSON.
+- `hooks/remote-control.sh` runs on the other machine on Remote Control. Its `[error]` lines become the toast.
 - `types/index.d.ts` is the contract for the values kept in `$.state`.
 
 ## Releasing

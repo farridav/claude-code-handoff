@@ -1,5 +1,5 @@
 {
-  "description": "Handoff: session.start registers /handoff and, when peers are set, opens the pane and asks each peer over ssh for its open sessions; the Remote Control action on one runs hooks/remote-control.sh there, which stops it and resumes it in place with Remote Control on",
+  "description": "Handoff: session.start registers /handoff and, when peers are set, opens the pane and asks each peer for its open sessions by running hooks/peer-check.sh there over ssh; the Remote Control action on one runs hooks/remote-control.sh there, which stops it and resumes it in place with Remote Control on",
   "modules": [
     "./register.tsx"
   ]

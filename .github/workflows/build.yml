@@ -30,6 +30,7 @@ jobs:
         run: |
           make deps
           make check
+          make lint
           make test
 
       - name: Package
