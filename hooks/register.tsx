@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Item, Peer, Run } from '../types'
+import type { Item, Peer, RemoteSession, Run } from '../types'
 import { pieces } from './ui'
 
 const PANE = 'handoff'
@@ -17,8 +17,8 @@ const CLOUD_PROMPT =
   'Continue this session in the cloud so I can pick it up from there; commit what needs committing first.'
 
 // Bump a shape tag when its type changes: it declines what an older version stored.
-const peersAtom = atom({ plugin: 'handoff', key: 'peers' } as const, [], { shape: 'peers-1' })
-const runAtom = atom({ plugin: 'handoff', key: 'run' } as const, null, { shape: 'run-2' })
+const peersAtom = atom({ plugin: 'handoff', key: 'peers' } as const, [], { shape: 'peers-2' })
+const runAtom = atom({ plugin: 'handoff', key: 'run' } as const, null, { shape: 'run-3' })
 const checkedAtom = atom({ plugin: 'handoff', key: 'checkedAt' } as const, null)
 
 /** Peers from `/handoff <peer> --dry-run` or the setting; the script picks the first that answers and isn't this machine. */
@@ -42,6 +42,24 @@ export function parseOutput(output: string): { text: string; items: Item[]; erro
   return { text: lines.join('\n'), items, errors }
 }
 
+/** A peer's `claude agents --json`, as the sessions it lists. */
+export function parseSessions(json: string): RemoteSession[] {
+  try {
+    const agents: unknown = JSON.parse(json)
+    if (!Array.isArray(agents)) return []
+    return agents.flatMap((agent: Record<string, unknown>) =>
+      typeof agent.sessionId === 'string'
+        ? [{ id: agent.sessionId, name: String(agent.name ?? agent.sessionId), cwd: String(agent.cwd ?? ''), state: String(agent.status ?? agent.state ?? '') }]
+        : [],
+    )
+  } catch {
+    return []
+  }
+}
+
+/** One word for a remote shell, whatever it holds. */
+const quote = (word: string) => `'${word.replaceAll("'", "'\\''")}'`
+
 // Module variables start over on a reload; session.start runs again then.
 /** Peers from the setting. */
 let configured: string[] = []
@@ -52,18 +70,22 @@ let isRunning = false
 /** Asks each peer for its hostname, in parallel, as the script will. One check at a time; a second ask joins the first. */
 function checkPeers($: EngineInterface): Promise<void> {
   return (checking ??= (async () => {
-    await update($, peersAtom, () => configured.map((name): Peer => ({ name, status: 'checking', host: null })))
+    await update($, peersAtom, () => configured.map((name): Peer => ({ name, status: 'checking', host: null, sessions: [] })))
     const hostname = (argv: string[]) =>
       $.process.run(argv, { timeoutMs: 10_000 }).then(
         answer => (answer.exitCode === 0 ? answer.stdout.trim() : ''),
         () => '',
       )
     const [self, hosts] = await Promise.all([hostname(['hostname']), Promise.all(configured.map(name => hostname([...SSH_CHECK, name, 'hostname'])))])
-    const peers = configured.map((name, at): Peer => {
-      const host = hosts[at] ?? ''
-      if (!host) return { name, status: 'unreachable', host: null }
-      return { name, status: host === self ? 'self' : 'ready', host }
-    })
+    const peers = await Promise.all(
+      configured.map(async (name, at): Promise<Peer> => {
+        const host = hosts[at] ?? ''
+        if (!host) return { name, status: 'unreachable', host: null, sessions: [] }
+        if (host === self) return { name, status: 'self', host, sessions: [] }
+        const agents = await hostname([...SSH_CHECK, name, 'PATH=$HOME/.local/bin:$PATH claude agents --json'])
+        return { name, status: 'ready', host, sessions: parseSessions(agents) }
+      }),
+    )
     const now = await $.clock.now()
     await Promise.all([update($, peersAtom, () => peers), update($, checkedAtom, () => now)])
   })().finally(() => {
@@ -79,7 +101,7 @@ async function handOff($: EngineInterface, peers: string[], isDryRun: boolean): 
 
   isRunning = true
   const record = (status: Run['status'], items: Item[] = [], errors: string[] = []) =>
-    update($, runAtom, () => ({ peers, isDryRun, status, items, errors }))
+    update($, runAtom, () => ({ peers, isDryRun, status, items, errors, teleport: null }))
   await record('running')
   $.ui.status(`${isDryRun ? 'Previewing a handoff' : 'Handing off'} to ${peers.join(' or ')}…`)
   const result = await $.process
@@ -114,6 +136,38 @@ async function handOff($: EngineInterface, peers: string[], isDryRun: boolean): 
     text: output,
     context: ['This session was handed off to another machine and continues there. Further turns here fork it; say so if asked to carry on here.'],
   }
+}
+
+/**
+ * Takes a session from a peer: sends handoff.sh there and runs it with this machine as the one taking it,
+ * so it stops the session there, moves it here, resumes it and removes it there.
+ */
+async function teleport($: EngineInterface, peer: string, session: RemoteSession): Promise<void> {
+  if (isRunning) return void $.ui.toast('A handoff is already running.')
+  isRunning = true
+  const record = (status: Run['status'], items: Item[] = [], errors: string[] = []) =>
+    update($, runAtom, () => ({ peers: [peer], isDryRun: false, status, items, errors, teleport: session.name }))
+  await record('running')
+  $.ui.status(`Teleporting ${session.name} from ${peer}…`)
+  const result = await $.process.run(['hostname'], { timeoutMs: 10_000 }).then(({ stdout }) => {
+    const args = [session.id, '-', session.cwd, ...configured, `--teleport=${stdout.trim()}`].map(quote).join(' ')
+    // Sent rather than run from the peer's own copy, which may be older; a file, as the script's ssh calls read stdin.
+    const remote = `f=$(mktemp); cat > "$f"; bash "$f" ${args}; s=$?; rm -f "$f"; exit $s`
+    return $.process.run(['bash', '-c', 's=$1; shift; exec ssh "$@" < "$s"', 'teleport', `${$.plugin.root}/hooks/handoff.sh`, ...SSH_CHECK, peer, remote], {
+      timeoutMs: TIMEOUT_MS,
+    })
+  }).finally(() => {
+    isRunning = false
+    $.ui.status(undefined)
+  })
+  const { items, errors } = parseOutput(`${result.stdout}\n${result.stderr}`)
+  if (result.exitCode !== 0) {
+    await record('failed', items, errors.length ? errors : [`It stopped partway (exit ${result.exitCode}).`])
+    return
+  }
+  await record('done', items, errors)
+  $.ui.toast(`Teleported ${session.name} here. It's in the Claude app with ↪ before its title.`)
+  void checkPeers($)
 }
 
 export const register: Register = (on, options) => {
@@ -190,8 +244,19 @@ export const register: Register = (on, options) => {
 
     const others = peers.filter(peer => peer.status !== 'self')
     const ready = others.filter(peer => peer.status === 'ready').length
-    const isMoved = run?.status === 'done' && !run.isDryRun
-    const title = isBusy ? (run.isDryRun ? 'Checking what moves…' : `Handing off to ${target}…`) : isMoved ? `Handed off to ${target}` : 'Hand off this session'
+    const isMoved = run?.status === 'done' && !run.isDryRun && !run.teleport
+    const isTaken = run?.status === 'done' && !!run.teleport
+    const title = isBusy
+      ? run.teleport
+        ? `Teleporting ${run.teleport} from ${target}…`
+        : run.isDryRun
+          ? 'Checking what moves…'
+          : `Handing off to ${target}…`
+      : isMoved
+        ? `Handed off to ${target}`
+        : isTaken
+          ? `Teleported ${run.teleport} here`
+          : 'Hand off this session'
 
     return (
       <Box flexDirection="column">
@@ -210,14 +275,29 @@ export const register: Register = (on, options) => {
                 : [])
             }),
           )}
+        {peers
+          .filter(peer => peer.status === 'ready' && peer.sessions.length > 0)
+          .map(peer =>
+            block(
+              `Sessions on ${peer.name}`,
+              peer.sessions.map(session =>
+                line(['●', 'inactive'], session.name, [session.cwd.replace(/^\/home\/[^/]+|^\/Users\/[^/]+/, '~'), session.state].filter(Boolean).join(' · '), isBusy
+                  ? []
+                  : [{ key: `take:${peer.name}:${session.id}`, icon: 'download', label: 'Teleport it here', word: 'take', onPress: () => void teleport($, peer.name, session) }]),
+              ),
+            ),
+          )}
         {run && run.items.length > 0 &&
-          block(isMoved ? `What moved to ${target}` : `What moves to ${target}`, run.items.map(item => line(itemMarks[item.state], item.name, item.detail)))}
+          block(
+            run.teleport ? `What ${isTaken ? 'moved' : 'moves'} from ${target}` : isMoved ? `What moved to ${target}` : `What moves to ${target}`,
+            run.items.map(item => line(itemMarks[item.state], item.name, item.detail)),
+          )}
         {run?.errors.map(error => (
           <Box marginTop="md">
             <Text color="error">{`⚠ ${error}`}</Text>
           </Box>
         ))}
-        {run?.status === 'done' && run.isDryRun && (
+        {run?.status === 'done' && run.isDryRun && !run.teleport && (
           <Box marginTop="md">
             <Button variant="primary" key="handoff" label={`Hand off to ${target}`} onPress={() => void start(run.peers, false)} />
           </Box>

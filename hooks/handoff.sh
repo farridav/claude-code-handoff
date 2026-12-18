@@ -3,9 +3,12 @@
 # then its whole transcript, then resume it there as a background session with
 # Remote Control on, so it shows up in that machine's Claude app and claude.ai.
 #
-#   handoff.sh SESSION_ID TRANSCRIPT CWD PEER... [--dry-run]
+#   handoff.sh SESSION_ID TRANSCRIPT CWD PEER... [--dry-run] [--teleport=HOST]
 #     PEER: ssh host aliases to try in order; the first that answers and isn't this
 #     machine gets the session. Exits 3 when none answers.
+#     --teleport=HOST: HOST is taking the session from here. Only a peer answering as HOST
+#     counts, this machine's own peers are tried too, TRANSCRIPT may be - to find it by id,
+#     and the session is stopped here first and removed from here once it resumes there.
 #
 # Safety: this machine is never modified. On the target, transcripts are rsync'd with
 # --update (anything replaced is kept as *.handoff-bak-<ts>); branches are only
@@ -34,8 +37,20 @@ encode(){ printf '%s' "$1" | sed 's/[^A-Za-z0-9]/-/g'; }
 
 [ $# -ge 4 ] || die "usage: handoff.sh SESSION_ID TRANSCRIPT CWD PEER... [--dry-run]"
 SID=$1 TX=$2 CWD=$3; shift 3
-DRY=""; PEERS=()
-for a in "$@"; do if [ "$a" = --dry-run ]; then DRY=1; else PEERS+=("$a"); fi; done
+DRY="" TELEPORT=""; PEERS=()
+for a in "$@"; do
+  case $a in --dry-run) DRY=1 ;; --teleport=*) TELEPORT=${a#*=} ;; *) PEERS+=("$a") ;; esac
+done
+if [ -n "$TELEPORT" ]; then
+  [ "$TX" = - ] && TX=$(ls "$HOME"/.claude/projects/*/"$SID.jsonl" 2>/dev/null | head -1)
+  # The taker's peers name this machine; this machine's own settings name the way back to it.
+  PEERS+=($(python3 -c '
+import json, os, re
+s = json.load(open(os.path.expanduser("~/.claude/settings.json")))
+for k, v in s.get("pluginConfigs", {}).items():
+    if k.split("@")[0] == "handoff": print(" ".join(re.split(r"[\s,]+", v.get("options", {}).get("peers", ""))))
+' 2>/dev/null || true))
+fi
 [ -f "$TX" ] || die "no transcript at $TX"
 # The session's name as the app shows it (its latest rename), else the folder's.
 TITLE=$(grep -o '"customTitle":"[^"]*"' "$TX" | tail -1 | cut -d'"' -f4 || true)
@@ -47,6 +62,7 @@ for p in "${PEERS[@]}"; do
   probe=$(ssh "${SSH_OPTS[@]}" "$p" 'hostname; printf %s "$HOME"' 2>/dev/null) || continue
   { read -r h; read -r ph; } <<<"$probe"
   [ "$h" = "$SELF_HOST" ] && continue
+  [ -n "$TELEPORT" ] && [ "$h" != "$TELEPORT" ] && continue
   PEER=$p PEER_HOST=$h PEER_HOME=$ph; break
 done
 [ -n "$PEER" ] || { printf "[unreachable] can't reach %s over ssh\n" "${PEERS[*]}"; exit 3; }
@@ -58,11 +74,37 @@ STATE="$PEER_HOME/.claude/handoff"
 cyan "Handing off \"$TITLE\" to $PEER ($PEER_HOST)${DRY:+  [dry run]}"
 # Background sessions don't show their id in ps; claude agents lists them.
 case $(on_peer "PATH=\$HOME/.local/bin:\$PATH
-  { ps -eo args | grep claude; claude agents --json 2>/dev/null; } | grep -F -- $(q "$SID") | grep -vq grep && echo running
+  { ps -eo args | grep -e --resume; claude agents --json 2>/dev/null; } | grep -F -- $(q "$SID") | grep -vq grep && echo running
   command -v claude >/dev/null || echo missing") in
   *running*) die "this session is already running on $PEER, stop it there first" ;;
   *missing*) die "Claude Code isn't installed on $PEER" ;;
 esac
+
+# Teleporting: stop it here first, so nothing is added to the transcript or the repos once they're read.
+BG_ID=""
+if [ -n "$TELEPORT" ] && [ -z "$DRY" ]; then
+  kind="" pid="" bg=""
+  read -r kind pid bg < <(PATH=$HOME/.local/bin:$PATH claude agents --json 2>/dev/null | python3 -c '
+import json, sys
+for a in json.load(sys.stdin):
+    if a.get("sessionId") == sys.argv[1]: print(a.get("kind") or "-", a.get("pid") or "-", a.get("id") or "-")
+' "$SID") || true
+  if [ "$kind" = background ]; then
+    BG_ID=$bg
+    PATH=$HOME/.local/bin:$PATH claude stop "$bg" >/dev/null 2>&1 || true
+  elif [ "${pid:--}" != - ]; then
+    kill "$pid" 2>/dev/null || true
+  fi
+  if [ "${pid:--}" != - ]; then
+    for _ in {1..20}; do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
+    kill -0 "$pid" 2>/dev/null && die "couldn't stop it on $SELF_HOST (pid $pid)"
+  fi
+  # Anything that brings it straight back (the app restarting it) would write to the transcript as it moves.
+  sleep 1
+  PATH=$HOME/.local/bin:$PATH claude agents --json 2>/dev/null | grep -qF -- "\"$SID\"" &&
+    die "it's still running on $SELF_HOST after being stopped; close it there, then take it again"
+  [ -n "$kind" ] && ok "stopped it on $SELF_HOST"
+fi
 
 # ---------------------------------------------------------------------------
 # Repos: the cwd if it's one; in a multi-repo workspace, the repos the transcript
@@ -282,14 +324,19 @@ echo; echo "  working folder there: $PCWD"
 CWD_NOTE=""
 on_peer "[ -d $(q "$PCWD") ]" || { CWD_NOTE="
 NOTE: the working directory $PCWD does not exist here, so you were started in ~ instead."; PCWD=$PEER_HOME; }
-BRIEFING="[Session handoff] You've just inherited this session. It was running on $SELF_HOST until $(date '+%H:%M on %a %d %b'); it now continues here on $PEER_HOST. Paths earlier in the conversation are $SELF_HOST's: use the ones below. The last turn in the transcript may look unfinished (it was the handoff itself); don't repeat it. Anything that was running on $SELF_HOST (dev servers, background shells, watchers) did not come with you; restart what's needed here.
+if [ -n "$TELEPORT" ]; then
+  INTRO="[Session teleported] This session has just been teleported from $SELF_HOST to $PEER_HOST: the whole conversation moved here at $(date '+%H:%M on %a %d %b') and it no longer exists on $SELF_HOST."
+else
+  INTRO="[Session handoff] You've just inherited this session. It was running on $SELF_HOST until $(date '+%H:%M on %a %d %b'); it now continues here on $PEER_HOST. The last turn in the transcript may look unfinished (it was the handoff itself); don't repeat it."
+fi
+BRIEFING="$INTRO Paths earlier in the conversation are $SELF_HOST's: use the ones below. Anything that was running on $SELF_HOST (dev servers, background shells, watchers) did not come with you; restart what's needed here.
 
 Working directory: $PCWD (was $CWD)$CWD_NOTE
 
 Git state after the handoff (✓ done, ! needs attention, · info):
 $(printf '%s\n' "${REPORT[@]}")
 
-Please: (1) check git status and the current branch in the repos above to confirm this; (2) don't switch branches, merge, or apply parked work over local changes without asking me first; (3) then give me a short recap of where we were and the next step."
+Please: (1) check git status and that you're on the right branch in each repo above, and that whatever else the work leans on is here too (env files, local config, credentials, services it talks to); say what's missing; (2) don't switch branches, merge, or apply parked work over local changes without asking me first; (3) then give me a short recap of where we were and the next step."
 
 cyan "Briefing for $PEER"
 sed 's/^/  │ /' <<<"$BRIEFING"
@@ -344,6 +391,12 @@ if ! out=$(on_peer "cd $(q "$PCWD") && PATH=\$HOME/.local/bin:\$PATH claude --bg
   die "couldn't resume it on $PEER"
 fi
 sed 's/^/  /' <<<"$out"
+
+if [ -n "$TELEPORT" ]; then
+  [ -n "$BG_ID" ] && { PATH=$HOME/.local/bin:$PATH claude rm "$BG_ID" >/dev/null 2>&1 || true; }
+  rm -rf "$TX" "$SRC_DIR/$SID" "$HOME/.claude/file-history/$SID"
+  ok "removed it from $SELF_HOST"
+fi
 
 cyan "Done"
 ok "\"↪ $TITLE\" is running on $PEER with Remote Control on: open it from the Claude app there, claude.ai/code, or claude attach"

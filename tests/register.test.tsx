@@ -1,7 +1,9 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { parseArgs, parseOutput } from '../hooks/register'
+import { parseArgs, parseOutput, parseSessions } from '../hooks/register'
+
+const AGENTS = JSON.stringify([{ pid: 42, cwd: '/home/sam/shop', kind: 'interactive', sessionId: 'def-456', name: 'Checkout', status: 'idle' }])
 
 const ran = (exitCode: number, stdout: string) => ({
   value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
@@ -15,8 +17,9 @@ function host(on: On, exitCode: number, stdout = '== Done ==') {
   const clock = mock.clock(on)
   on('process.run', (_, e) => {
     calls.push([...e.argv])
-    // The pane's peer check: this machine is `desktop`, `laptop` answers and `nas` is asleep.
+    // The pane's peer check: this machine is `desktop`, `laptop` answers with one session open and `nas` is asleep.
     if (e.argv[0] === 'hostname') return ran(0, 'desktop\n')
+    if (e.argv[0] === 'ssh' && e.argv.at(-1)?.includes('claude agents')) return ran(0, AGENTS)
     if (e.argv[0] === 'ssh') return e.argv.includes('nas') ? ran(255, '') : ran(0, `${e.argv.at(-2) === 'laptop' ? 'laptop.lan' : 'desktop'}\n`)
     return ran(exitCode, stdout)
   })
@@ -133,6 +136,7 @@ describe('the pane', () => {
     await $.command.run(run(''))
     const runs = () => calls.filter(argv => argv[0] === 'bash').map(argv => argv.slice(5))
     const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    await ui.press({ key: 'refresh' })
     expect(await ui.find({ key: 'handoff' })).toBeUndefined()
 
     await ui.press({ key: 'preview:laptop' })
@@ -145,6 +149,34 @@ describe('the pane', () => {
     expect(await ui.find({ type: 'Text', text: /^Handed off to laptop$/ })).toBeDefined()
     expect(await ui.find({ key: 'handoff' })).toBeUndefined()
     await ui.unmount()
+  })
+})
+
+describe('teleport', () => {
+  test("a peer's sessions are listed, and Take runs the script there to bring one here", { options: { peers: 'laptop' } }, async ($, on) => {
+    const { calls, toasts } = host(on, 0, '@ok\tWhole conversation\t2.4MB\n== Done ==')
+    await $.session.start({ cwd: '/home/sam/ws', surface: 'desktop', isInteractive: true })
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    await ui.press({ key: 'refresh' })
+    expect(await ui.find({ type: 'Text', text: /^Sessions on laptop$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^~\/shop · idle$/ })).toBeDefined()
+
+    await ui.press({ key: 'take:laptop:def-456' })
+    const argv = calls.find(call => call[0] === 'bash')
+    expect(argv?.slice(0, 2)).toEqual(['bash', '-c'])
+    expect(argv?.at(-2)).toBe('laptop')
+    expect(argv?.at(-1)).toContain("bash \"$f\" 'def-456' '-' '/home/sam/shop' 'laptop' '--teleport=desktop'")
+    expect(await ui.find({ type: 'Text', text: /^Teleported Checkout here$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^What moved from laptop$/ })).toBeDefined()
+    expect(toasts[0]).toMatch(/^Teleported Checkout here/)
+    await ui.unmount()
+  })
+})
+
+describe('parseSessions', () => {
+  test('reads claude agents --json, and nothing from anything else', () => {
+    expect(parseSessions(AGENTS)).toEqual([{ id: 'def-456', name: 'Checkout', cwd: '/home/sam/shop', state: 'idle' }])
+    expect(parseSessions('zsh: command not found: claude')).toEqual([])
   })
 })
 
