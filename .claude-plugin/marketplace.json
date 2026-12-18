@@ -8,7 +8,7 @@
   "plugins": [
     {
       "name": "handoff",
-      "description": "Carry on a Claude Code session from another machine: the Handoff pane lists the sessions open on your other machines over ssh, and turns Remote Control on for one with a click",
+      "description": "Carry on a Claude Code session from another machine: the Handoff pane lists the sessions open on your other machines over ssh, and teleports one into a new session here or turns Remote Control on for it where it is",
       "author": {
         "name": "farridav"
       },

@@ -167,7 +167,7 @@ export const register: Register = (on, options) => {
   configured = String(options.peers ?? '').split(/[\s,]+/).filter(Boolean)
 
   on('session.start', async ($, e, next) => {
-    await $.command.register({ name: 'handoff', description: "Open the Handoff pane: your other machines' sessions, to turn Remote Control on for" })
+    await $.command.register({ name: 'handoff', description: "Open the Handoff pane: your other machines' sessions, to teleport here or turn Remote Control on for" })
     // With no peers set there is nothing to show, so it stays out of the way.
     if (configured.length > 0) {
       void $.ui.open({ id: PANE, title: TITLE })
