@@ -1,7 +1,7 @@
 {
   "name": "handoff",
   "version": "0.2.0",
-  "description": "Move a Claude Code session to another machine with /handoff: its git work and whole conversation go over ssh and it resumes there with Remote Control on, or continues in the cloud when no machine answers",
+  "description": "Carry on a Claude Code session from another machine: the Handoff pane lists the sessions open on your other machines over ssh, and turns Remote Control on for one with a click",
   "author": {
     "name": "farridav"
   },
@@ -21,7 +21,7 @@
     "peers": {
       "type": "string",
       "title": "Peers",
-      "description": "ssh host aliases to hand off to, comma-separated, tried in order. The same list works on every machine: each skips itself",
+      "description": "ssh host aliases of your other machines, comma-separated. The same list works on every machine: each skips itself",
       "default": "",
       "required": false
     }

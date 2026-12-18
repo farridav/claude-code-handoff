@@ -1,5 +1,7 @@
-# Remote Control for a session on another machine
+# Remote Control for a session on another machine, instead of moving sessions
 
+- The mod no longer moves sessions. `hooks/handoff.sh`, Preview, the Hand off button, `/handoff <peer>` and the cloud fallback are gone: turning Remote Control on for a session where it is gives the same reach with nothing moved, and the desktop app already has a Remote Control toggle for its own sessions. What's lost: the other machine can't sleep while you carry on.
+- `/handoff` now only opens the pane. Each machine is a block of its sessions, from one ssh per check (hostname and sessions together).
 - The pane lists the sessions open on each machine that answers, from `claude agents --json` there, less any whose transcript has been cleared.
 - Remote Control on one turns it on there, so it can be carried on from here: `hooks/remote-control.sh` is sent over ssh, stops the session and resumes it in place with `claude --bg --resume <id> --remote-control`, under the same name. Nothing moves.
 - A running process can't have Remote Control switched on from outside, so it's stopped first: `kill` for an app or terminal session, `claude stop` then `claude rm` for a background one, as it otherwise keeps the options it started with and the resume starts a copy. `claude rm` keeps the conversation, but also deletes a background session's own worktree, so those are refused.
@@ -23,14 +25,18 @@ sequenceDiagram
 
 | File | Change | Reason |
 | --- | --- | --- |
+| `hooks/handoff.sh` | Removed | Nothing moves any more |
+| `hooks/register.tsx` | Rewritten round the sessions: the handoff, its run state and the cloud prompt are gone | Most of the file was the handoff |
+| `docs/images/` | Removed | They showed the handoff; new screenshots to come |
+| `README.md`, `SECURITY.md`, `CONTRIBUTING.md`, manifests | Describe Remote Control only | |
 | `hooks/remote-control.sh` | New: stop, check, resume in place with Remote Control | The one supported way to reach a running session from another machine |
-| `hooks/register.tsx` | Lists each ready peer's sessions; the Remote Control action runs the script there | A click per session |
 | `hooks/ui.tsx` | A broadcast icon | For the action |
-| `types/index.d.ts` | `RemoteSession`, `Peer.sessions` | Typed state |
-| `tests/register.test.tsx` | The list, the action's command line, a refusal, `parseSessions` | Keeps it checked |
-| `README.md` | The action, its commands, and linking the checkout into `~/.claude/mods/` | Was `~/.claude/skills/`, and said a linked mod had no settings |
+| `types/index.d.ts` | `RemoteSession`, `Peer.sessions`; `Item`, `Run` and the unused `Peer.host` gone | Typed state |
+| `tests/register.test.tsx` | Rewritten: the list, the action's command line, a refusal, `parseSessions` | Keeps it checked |
 
 Noticed, not acted on:
+
+- The mod and repo are still called handoff, though nothing is handed off now.
 
 - The action has no confirmation, and works on a session mid-turn, which stops that turn.
 - Not checked: what the desktop app shows for one of its sessions once it has been stopped and resumed as a background session.

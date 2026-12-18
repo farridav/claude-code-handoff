@@ -1,4 +1,6 @@
 {
-  "description": "Handoff: session.start registers /handoff and, when peers are set, opens the pane and checks them over ssh; Preview, then Hand off, or /handoff <peer>, runs hooks/handoff.sh to move the session's git work and transcript over ssh and resume it there with Remote Control on, or asks to continue in the cloud when no peer answers",
-  "modules": ["./register.tsx"]
+  "description": "Handoff: session.start registers /handoff and, when peers are set, opens the pane and asks each peer over ssh for its open sessions; the Remote Control action on one runs hooks/remote-control.sh there, which stops it and resumes it in place with Remote Control on",
+  "modules": [
+    "./register.tsx"
+  ]
 }
