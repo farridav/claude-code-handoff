@@ -147,13 +147,13 @@ Run it from a checkout:
 claude --plugin-dir /path/to/claude-code-handoff
 ```
 
-Or link the checkout into your skills folder, where Claude Code loads it in every session and reloads it as you save:
+Or link the checkout into your mods folder, where Claude Code loads it in every session and reloads it as you save:
 
 ```bash
-ln -s /path/to/claude-code-handoff ~/.claude/skills/handoff
+ln -s /path/to/claude-code-handoff ~/.claude/mods/handoff
 ```
 
-Remove the link before installing the published plugin, or both load. A mod loaded through the link doesn't read its settings, so try those with `--plugin-dir`.
+It loads as `handoff@inline`, with settings of its own. Set its peers with `echo '{"peers":"desktop"}' | claude plugin configure handoff@inline --values-stdin`, then start a new session. Disable the published plugin while the link is there (`claude plugin disable handoff@claude-code-handoff`), or both load.
 
 | Command | What it does |
 | --- | --- |
