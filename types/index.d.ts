@@ -35,8 +35,6 @@ export type Run = {
   items: Item[]
   /** Why it stopped, in the script's words; empty when it didn't. */
   errors: string[]
-  /** The name of the session being teleported here from the peer, or null for a handoff of this one. */
-  teleport: string | null
 }
 
 declare module 'claude-code' {

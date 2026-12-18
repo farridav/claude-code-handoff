@@ -152,24 +152,33 @@ describe('the pane', () => {
   })
 })
 
-describe('teleport', () => {
-  test("a peer's sessions are listed, and Take runs the script there to bring one here", { options: { peers: 'laptop' } }, async ($, on) => {
-    const { calls, toasts } = host(on, 0, '@ok\tWhole conversation\t2.4MB\n== Done ==')
+describe('remote control', () => {
+  test("a peer's sessions are listed, and Remote Control is turned on for one there", { options: { peers: 'laptop' } }, async ($, on) => {
+    const { calls, toasts } = host(on, 0, '[ok] Checkout is running on laptop with Remote Control on')
     await $.session.start({ cwd: '/home/sam/ws', surface: 'desktop', isInteractive: true })
     const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
     await ui.press({ key: 'refresh' })
     expect(await ui.find({ type: 'Text', text: /^Sessions on laptop$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /^~\/shop · idle$/ })).toBeDefined()
 
-    await ui.press({ key: 'take:laptop:def-456' })
+    await ui.press({ key: 'remote:laptop:def-456' })
     const argv = calls.find(call => call[0] === 'bash')
     expect(argv?.slice(0, 2)).toEqual(['bash', '-c'])
+    expect(argv?.at(4)).toMatch(/\/hooks\/remote-control\.sh$/)
     expect(argv?.filter(word => word === 'ssh')).toEqual(['ssh'])
     expect(argv?.at(-2)).toBe('laptop')
-    expect(argv?.at(-1)).toContain("bash \"$f\" 'def-456' '-' '/home/sam/shop' 'laptop' '--teleport=desktop'")
-    expect(await ui.find({ type: 'Text', text: /^Teleported Checkout here$/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /^What moved from laptop$/ })).toBeDefined()
-    expect(toasts[0]).toMatch(/^Teleported Checkout here/)
+    expect(argv?.at(-1)).toBe(`bash -c "$(cat)" remote-control 'def-456'`)
+    expect(toasts[0]).toMatch(/^Remote Control is on for Checkout/)
+    await ui.unmount()
+  })
+
+  test('a refusal there is toasted in its own words', { options: { peers: 'laptop' } }, async ($, on) => {
+    const { toasts } = host(on, 1, "[error] it's still running on laptop after being stopped")
+    await $.session.start({ cwd: '/home/sam/ws', surface: 'desktop', isInteractive: true })
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    await ui.press({ key: 'refresh' })
+    await ui.press({ key: 'remote:laptop:def-456' })
+    expect(toasts[0]).toBe("Couldn't turn on Remote Control: it's still running on laptop after being stopped")
     await ui.unmount()
   })
 })

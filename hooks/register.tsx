@@ -24,7 +24,7 @@ const CLOUD_PROMPT =
 
 // Bump a shape tag when its type changes: it declines what an older version stored.
 const peersAtom = atom({ plugin: 'handoff', key: 'peers' } as const, [], { shape: 'peers-2' })
-const runAtom = atom({ plugin: 'handoff', key: 'run' } as const, null, { shape: 'run-3' })
+const runAtom = atom({ plugin: 'handoff', key: 'run' } as const, null, { shape: 'run-2' })
 const checkedAtom = atom({ plugin: 'handoff', key: 'checkedAt' } as const, null)
 
 /** Peers from `/handoff <peer> --dry-run` or the setting; the script picks the first that answers and isn't this machine. */
@@ -107,7 +107,7 @@ async function handOff($: EngineInterface, peers: string[], isDryRun: boolean): 
 
   isRunning = true
   const record = (status: Run['status'], items: Item[] = [], errors: string[] = []) =>
-    update($, runAtom, () => ({ peers, isDryRun, status, items, errors, teleport: null }))
+    update($, runAtom, () => ({ peers, isDryRun, status, items, errors }))
   await record('running')
   $.ui.status(`${isDryRun ? 'Previewing a handoff' : 'Handing off'} to ${peers.join(' or ')}…`)
   const result = await $.process
@@ -145,37 +145,30 @@ async function handOff($: EngineInterface, peers: string[], isDryRun: boolean): 
 }
 
 /**
- * Takes a session from a peer: sends handoff.sh there and runs it with this machine as the one taking it,
- * so it stops the session there, moves it here, resumes it and removes it there.
+ * Turns Remote Control on for a session on a peer, so it can be carried on from here: remote-control.sh,
+ * sent there, stops it and resumes it in place with Remote Control on. Nothing moves.
  */
-async function teleport($: EngineInterface, peer: string, session: RemoteSession): Promise<void> {
-  if (isRunning) return void $.ui.toast('A handoff is already running.')
+async function remoteControl($: EngineInterface, peer: string, session: RemoteSession): Promise<void> {
+  if (isRunning) return void $.ui.toast('Something is already running on a peer.')
   isRunning = true
-  const record = (status: Run['status'], items: Item[] = [], errors: string[] = []) =>
-    update($, runAtom, () => ({ peers: [peer], isDryRun: false, status, items, errors, teleport: session.name }))
-  await record('running')
-  $.ui.status(`Teleporting ${session.name} from ${peer}…`)
-  const result = await $.process.run(['hostname'], { timeoutMs: 10_000 }).then(({ stdout }) => {
-    const args = [session.id, '-', session.cwd, ...configured, `--teleport=${stdout.trim()}`].map(quote).join(' ')
-    // Sent rather than run from the peer's own copy, which may be older; a file, as the script's ssh calls read stdin.
-    const remote = `f=$(mktemp); cat > "$f"; bash "$f" ${args}; s=$?; rm -f "$f"; exit $s`
-    return $.process.run(['bash', '-c', 's=$1; shift; exec "$@" < "$s"', 'teleport', `${$.plugin.root}/hooks/handoff.sh`, ...SSH_CHECK, peer, remote], {
-      timeoutMs: TIMEOUT_MS,
+  $.ui.status(`Turning on Remote Control for ${session.name} on ${peer}…`)
+  // Sent rather than run from the peer's own copy, which may be older or missing. Read whole before it runs, so nothing in it reads it as input.
+  const remote = `bash -c "$(cat)" remote-control ${quote(session.id)}`
+  const result = await $.process
+    .run(['bash', '-c', 's=$1; shift; exec "$@" < "$s"', 'remote-control', `${$.plugin.root}/hooks/remote-control.sh`, ...SSH_CHECK, peer, remote], {
+      timeoutMs: 60_000,
     })
-  }).finally(() => {
-    isRunning = false
-    $.ui.status(undefined)
-  })
-  const { text, items, errors } = parseOutput(`${result.stdout}\n${result.stderr}`)
+    .finally(() => {
+      isRunning = false
+      $.ui.status(undefined)
+    })
   if (result.exitCode !== 0) {
     // ssh's own failures (exit 255) come without an [error] line; its last words say why.
-    const reason = text.trim().split('\n').at(-1) || `exit ${result.exitCode}`
-    await record('failed', items, errors.length ? errors : [`It stopped partway: ${reason}`])
+    const { text, errors } = parseOutput(`${result.stdout}\n${result.stderr}`)
+    $.ui.toast(`Couldn't turn on Remote Control: ${errors[0] ?? (text.trim().split('\n').at(-1) || `exit ${result.exitCode}`)}`)
     return
   }
-  await record('done', items, errors)
-  $.ui.toast(`Teleported ${session.name} here. It's in the Claude app with ↪ before its title.`)
-  void checkPeers($)
+  $.ui.toast(`Remote Control is on for ${session.name}. Open it from Remote Control in the Claude app, or claude.ai/code.`)
 }
 
 export const register: Register = (on, options) => {
@@ -252,19 +245,8 @@ export const register: Register = (on, options) => {
 
     const others = peers.filter(peer => peer.status !== 'self')
     const ready = others.filter(peer => peer.status === 'ready').length
-    const isMoved = run?.status === 'done' && !run.isDryRun && !run.teleport
-    const isTaken = run?.status === 'done' && !!run.teleport
-    const title = isBusy
-      ? run.teleport
-        ? `Teleporting ${run.teleport} from ${target}…`
-        : run.isDryRun
-          ? 'Checking what moves…'
-          : `Handing off to ${target}…`
-      : isMoved
-        ? `Handed off to ${target}`
-        : isTaken
-          ? `Teleported ${run.teleport} here`
-          : 'Hand off this session'
+    const isMoved = run?.status === 'done' && !run.isDryRun
+    const title = isBusy ? (run.isDryRun ? 'Checking what moves…' : `Handing off to ${target}…`) : isMoved ? `Handed off to ${target}` : 'Hand off this session'
 
     return (
       <Box flexDirection="column">
@@ -289,23 +271,20 @@ export const register: Register = (on, options) => {
             block(
               `Sessions on ${peer.name}`,
               peer.sessions.map(session =>
-                line(['●', 'inactive'], session.name, [session.cwd.replace(/^\/home\/[^/]+|^\/Users\/[^/]+/, '~'), session.state].filter(Boolean).join(' · '), isBusy
-                  ? []
-                  : [{ key: `take:${peer.name}:${session.id}`, icon: 'download', label: 'Teleport it here', word: 'take', onPress: () => void teleport($, peer.name, session) }]),
+                line(['●', 'inactive'], session.name, [session.cwd.replace(/^\/home\/[^/]+|^\/Users\/[^/]+/, '~'), session.state].filter(Boolean).join(' · '), [
+                  { key: `remote:${peer.name}:${session.id}`, icon: 'broadcast', label: 'Turn on Remote Control, to carry it on from here', word: 'remote', onPress: () => void remoteControl($, peer.name, session) },
+                ]),
               ),
             ),
           )}
         {run && run.items.length > 0 &&
-          block(
-            run.teleport ? `What ${isTaken ? 'moved' : 'moves'} from ${target}` : isMoved ? `What moved to ${target}` : `What moves to ${target}`,
-            run.items.map(item => line(itemMarks[item.state], item.name, item.detail)),
-          )}
+          block(isMoved ? `What moved to ${target}` : `What moves to ${target}`, run.items.map(item => line(itemMarks[item.state], item.name, item.detail)))}
         {run?.errors.map(error => (
           <Box marginTop="md">
             <Text color="error">{`⚠ ${error}`}</Text>
           </Box>
         ))}
-        {run?.status === 'done' && run.isDryRun && !run.teleport && (
+        {run?.status === 'done' && run.isDryRun && (
           <Box marginTop="md">
             <Button variant="primary" key="handoff" label={`Hand off to ${target}`} onPress={() => void start(run.peers, false)} />
           </Box>
