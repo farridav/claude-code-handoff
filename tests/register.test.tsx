@@ -93,7 +93,7 @@ describe('remote control', () => {
     const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
     await ui.press({ key: 'refresh' })
     await ui.press({ key: 'remote:laptop:def-456' })
-    const argv = calls.find(call => call[0] === 'bash')
+    const argv = calls.find(call => call[3] === 'remote-control')
     expect(argv?.slice(0, 2)).toEqual(['bash', '-c'])
     expect(argv?.at(4)).toMatch(/\/hooks\/remote-control\.sh$/)
     expect(argv?.filter(word => word === 'ssh')).toEqual(['ssh'])
