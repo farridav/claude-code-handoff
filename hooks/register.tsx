@@ -31,17 +31,31 @@ const OPEN = 'if command -v powershell.exe >/dev/null; then powershell.exe -NoPr
 const peersAtom = atom({ plugin: 'handoff', key: 'peers' } as const, [], { shape: 'peers-3' })
 const checkedAtom = atom({ plugin: 'handoff', key: 'checkedAt' } as const, null)
 
-/** A peer's `claude agents --json`, as the sessions it lists. */
+/**
+ * A peer's `claude agents --json`, as the sessions it lists. Its ids, folders and transcript paths end up in
+ * paths and commands here, so a session whose fields don't look as Claude Code writes them is left out.
+ */
 export function parseSessions(json: string): RemoteSession[] {
   try {
     const agents: unknown = JSON.parse(json)
     if (!Array.isArray(agents)) return []
+    const isSound = (agent: Record<string, unknown>) =>
+      typeof agent.sessionId === 'string' &&
+      /^[\w-]{1,64}$/.test(agent.sessionId) &&
+      typeof agent.cwd === 'string' &&
+      agent.cwd.startsWith('/') &&
+      !agent.cwd.split('/').includes('..') &&
+      typeof agent.transcript === 'string' &&
+      agent.transcript.endsWith(`/${agent.sessionId}.jsonl`) &&
+      agent.transcript.includes('/.claude/projects/') &&
+      !agent.transcript.split('/').includes('..')
     return agents.flatMap((agent: Record<string, unknown>) =>
-      typeof agent.sessionId === 'string'
+      isSound(agent)
         ? [
             {
-              id: agent.sessionId,
-              name: String(agent.name ?? agent.sessionId),
+              id: String(agent.sessionId),
+              // Shown, and quoted in the briefing: one line, nothing that reads as code.
+              name: String(agent.name ?? agent.sessionId).replace(/[\p{Cc}\p{Cf}`]/gu, '').slice(0, 120),
               cwd: String(agent.cwd ?? ''),
               state: String(agent.status ?? agent.state ?? ''),
               transcript: String(agent.transcript ?? ''),
@@ -120,7 +134,7 @@ export function briefing(peer: string, session: RemoteSession, transcript: strin
   return [
     `[Teleport] Take over the session "${session.name}", which is running on ${peer} in ${session.cwd}. You're its successor here.`,
     `Its whole conversation is copied to ${transcript} (JSONL, one message per line). Read it from the end back until you know what it was doing, what's decided and what's next.`,
-    `Then bring its git work into ${folder}: see where it is with \`${there} status -sb\` and \`${there} log --oneline -5\`, fetch its branch with \`git fetch ${peer}:${session.cwd} <branch>\`, and apply its uncommitted changes (\`${there} diff --binary HEAD\`, plus untracked files) only onto a clean checkout on the same commit. Ask me before switching branches or touching local changes. If the repo isn't here, say so and suggest where to clone it.`,
+    `Then bring its git work into ${folder}: see where it is with \`${there} status -sb\` and \`${there} log --oneline -5\`, fetch its branch with \`git fetch ${peer}:${quote(session.cwd)} <branch>\`, and apply its uncommitted changes (\`${there} diff --binary HEAD\`, plus untracked files) only onto a clean checkout on the same commit. Ask me before switching branches or touching local changes. If the repo isn't here, say so and suggest where to clone it.`,
     `Check what else the work leans on (env files, local config, credentials, services) and say what's missing.`,
     `Then give me a short recap and the next step, and offer to stop the old session: \`ssh ${peer} claude agents --json\` gives its pid (kill it) or, for a background one, its id (claude stop). Only stop it once I say so.`,
   ].join('\n\n')
