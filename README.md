@@ -16,6 +16,7 @@ It's a real session in the app, not a copy of the old one: it knows what it read
 
 **Remote Control** (the broadcast icon; `remote` in a terminal) turns it on for that session where it is.
 
+- **It asks first.** Pressing it shows what will happen beside the session, with *Stop and resume* and *Cancel*. A session that isn't idle may be mid-turn, and the question says that turn stops too.
 - **Nothing moves.** A running session can't have Remote Control switched on from outside it, so it's stopped and resumed in place, under the same name with its whole conversation, as a background session with Remote Control on.
 - **Only what can be resumed is listed.** A session whose transcript has been cleared is left out.
 - **It checks before it resumes.** If the session is back by the time it's stopped (the app restarting it), nothing is resumed and the toast says so.
