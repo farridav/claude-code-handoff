@@ -23,6 +23,8 @@ const OPEN = 'if command -v powershell.exe >/dev/null; then powershell.exe -NoPr
 // Bump a shape tag when its type changes: it declines what an older version stored.
 const peersAtom = atom({ plugin: 'handoff', key: 'peers' } as const, [], { shape: 'peers-3' })
 const checkedAtom = atom({ plugin: 'handoff', key: 'checkedAt' } as const, null)
+/** The session whose Remote Control is waiting on a second press, as `peer:id`, or null. */
+const confirmingAtom = atom({ plugin: 'handoff', key: 'confirming' } as const, null)
 
 /**
  * A peer's `claude agents --json`, as the sessions it lists. Its ids, folders and transcript paths end up in
@@ -126,6 +128,12 @@ async function remoteControl($: EngineInterface, peer: string, session: RemoteSe
   $.ui.toast(`Remote Control is on for ${session.name}. Open it from Remote Control in the Claude app, or claude.ai/code.`)
 }
 
+/** What pressing Remote Control will do to a session, asked before it's done. Anything but idle may be mid-turn. */
+export function stopWarning(session: RemoteSession): string {
+  const busy = session.state && session.state !== 'idle' ? ` It's ${session.state}: whatever it's doing now stops too.` : ''
+  return `This stops ${session.name} there and resumes it with Remote Control on.${busy}`
+}
+
 /** The new session's first prompt: it takes over from the old one, which is still running there. */
 export function briefing(peer: string, session: RemoteSession, transcript: string, folder: string): string {
   const there = `ssh ${peer} git -C ${quote(session.cwd)}`
@@ -165,6 +173,8 @@ export const register: Register = (on, options) => {
   configured = String(options.peers ?? '').split(/[\s,]+/).filter(Boolean)
 
   on('session.start', async ($, e, next) => {
+    // A question left open by an earlier session isn't asked again.
+    await update($, confirmingAtom, () => null)
     await $.command.register({ name: 'handoff', description: "Open the Handoff pane: your other machines' sessions, to teleport here or turn Remote Control on for" })
     // With no peers set there is nothing to show, so it stays out of the way.
     if (configured.length > 0) {
@@ -186,7 +196,8 @@ export const register: Register = (on, options) => {
     const elements = $.ui.resolve(e)
     const { Box, Text } = elements
     const { actions, block, header } = pieces(elements, e.surface)
-    const [peers, checkedAt] = await Promise.all([read($, peersAtom), read($, checkedAtom)])
+    const [peers, checkedAt, confirming] = await Promise.all([read($, peersAtom), read($, checkedAtom), read($, confirmingAtom)])
+    const ask = (key: string | null) => void update($, confirmingAtom, () => key)
     const others = peers.filter(peer => peer.status !== 'self')
     const ready = others.filter(peer => peer.status === 'ready').length
     const quiet = { checking: 'Checking…', unreachable: 'No answer over ssh', ready: 'No sessions open', self: '' } as const
@@ -201,34 +212,61 @@ export const register: Register = (on, options) => {
           block(
             peer.name,
             peer.status === 'ready' && peer.sessions.length > 0 ? (
-              peer.sessions.map(session => (
-                <Box justifyContent="space-between" alignItems="center" columnGap="sm">
-                  <Box flexDirection="column" flexShrink={1}>
-                    <Text weight="medium" wrap="truncate">
-                      {session.name}
-                    </Text>
-                    <Text dimColor size="caption" wrap="truncate">
-                      {[session.cwd.replace(/^\/home\/[^/]+|^\/Users\/[^/]+/, '~'), session.state].filter(Boolean).join(' · ')}
-                    </Text>
+              peer.sessions.map(session => {
+                const key = `${peer.name}:${session.id}`
+                return (
+                  <Box flexDirection="column" rowGap="xs">
+                    <Box justifyContent="space-between" alignItems="center" columnGap="sm">
+                      <Box flexDirection="column" flexShrink={1}>
+                        <Text weight="medium" wrap="truncate">
+                          {session.name}
+                        </Text>
+                        <Text dimColor size="caption" wrap="truncate">
+                          {[session.cwd.replace(/^\/home\/[^/]+|^\/Users\/[^/]+/, '~'), session.state].filter(Boolean).join(' · ')}
+                        </Text>
+                      </Box>
+                      {actions([
+                        {
+                          key: `teleport:${peer.name}:${session.id}`,
+                          icon: 'download',
+                          label: 'Teleport: a new session here takes it over',
+                          word: 'teleport',
+                          onPress: () => void teleport($, peer.name, session),
+                        },
+                        {
+                          key: `remote:${peer.name}:${session.id}`,
+                          icon: 'broadcast',
+                          label: 'Turn on Remote Control, to carry it on from here',
+                          word: 'remote',
+                          // It stops the session there, so it asks first.
+                          onPress: () => ask(key),
+                        },
+                      ])}
+                    </Box>
+                    {confirming === key && (
+                      <Box justifyContent="space-between" alignItems="center" columnGap="sm">
+                        <Text size="caption" color="error">
+                          {stopWarning(session)}
+                        </Text>
+                        {actions([
+                          {
+                            key: `confirm:${key}`,
+                            icon: 'broadcast',
+                            label: 'Stop it and resume it with Remote Control on',
+                            word: 'stop and resume',
+                            isDanger: true,
+                            onPress: () => {
+                              ask(null)
+                              void remoteControl($, peer.name, session)
+                            },
+                          },
+                          { key: `cancel:${key}`, icon: 'x', label: 'Leave it running', word: 'cancel', onPress: () => ask(null) },
+                        ])}
+                      </Box>
+                    )}
                   </Box>
-                  {actions([
-                    {
-                      key: `teleport:${peer.name}:${session.id}`,
-                      icon: 'download',
-                      label: 'Teleport: a new session here takes it over',
-                      word: 'teleport',
-                      onPress: () => void teleport($, peer.name, session),
-                    },
-                    {
-                      key: `remote:${peer.name}:${session.id}`,
-                      icon: 'broadcast',
-                      label: 'Turn on Remote Control, to carry it on from here',
-                      word: 'remote',
-                      onPress: () => void remoteControl($, peer.name, session),
-                    },
-                  ])}
-                </Box>
-              ))
+                )
+              })
             ) : (
               <Text dimColor>{quiet[peer.status]}</Text>
             ),
