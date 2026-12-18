@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { briefing, parseSessions } from '../hooks/register'
+import { briefing, parseSessions, stopWarning } from '../hooks/register'
 
 const TRANSCRIPT = '/home/sam/.claude/projects/-home-sam-shop/def-456.jsonl'
 const AGENTS = JSON.stringify([{ pid: 42, cwd: '/home/sam/shop', kind: 'interactive', sessionId: 'def-456', name: 'Checkout', status: 'idle', transcript: TRANSCRIPT }])
@@ -74,12 +74,32 @@ describe('the pane', () => {
 })
 
 describe('remote control', () => {
-  test('runs remote-control.sh on the peer, over one ssh', { options: { peers: 'laptop' } }, async ($, on) => {
+  test('asks before it stops the session, and cancel leaves it running', { options: { peers: 'laptop' } }, async ($, on) => {
+    const { calls } = host(on)
+    await $.session.start(start)
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    await ui.press({ key: 'refresh' })
+    await ui.press({ key: 'remote:laptop:def-456' })
+    expect(calls.find(call => call[0] === 'bash')).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: stopWarning(SESSION) })).toBeDefined()
+    await ui.press({ key: 'cancel:laptop:def-456' })
+    expect(await ui.find({ key: 'confirm:laptop:def-456' })).toBeUndefined()
+    expect(calls.find(call => call[0] === 'bash')).toBeUndefined()
+    await ui.unmount()
+  })
+
+  test('says when stopping it would end what it is doing', () => {
+    expect(stopWarning(SESSION)).toBe('This stops Checkout there and resumes it with Remote Control on.')
+    expect(stopWarning({ ...SESSION, state: 'busy' })).toMatch(/It's busy: whatever it's doing now stops too\.$/)
+  })
+
+  test('runs remote-control.sh on the peer, over one ssh, once confirmed', { options: { peers: 'laptop' } }, async ($, on) => {
     const { calls, toasts } = host(on)
     await $.session.start(start)
     const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
     await ui.press({ key: 'refresh' })
     await ui.press({ key: 'remote:laptop:def-456' })
+    await ui.press({ key: 'confirm:laptop:def-456' })
     const argv = calls.find(call => call[0] === 'bash')
     expect(argv?.slice(0, 2)).toEqual(['bash', '-c'])
     expect(argv?.at(4)).toMatch(/\/hooks\/remote-control\.sh$/)
@@ -95,6 +115,7 @@ describe('remote control', () => {
     const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
     await ui.press({ key: 'refresh' })
     await ui.press({ key: 'remote:laptop:def-456' })
+    await ui.press({ key: 'confirm:laptop:def-456' })
     expect(toasts[0]).toBe("Couldn't turn on Remote Control: it's still running on laptop after being stopped")
     await ui.unmount()
   })

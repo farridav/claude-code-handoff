@@ -24,6 +24,8 @@ declare module 'claude-code' {
       peers: Shaped<Peer[]>
       /** Epoch ms of the last finished peer check, or null before the first. */
       checkedAt: number | null
+      /** The session whose Remote Control waits on a second press, as `peer:id`, or null. */
+      confirming: string | null
     }
   }
 }
