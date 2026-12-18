@@ -4,7 +4,7 @@ Thanks for helping make Claude Code better at moving sessions between machines. 
 
 ## Reporting a bug or asking for a feature
 
-Open an issue from one of the templates. For a bug, say which operating system, and paste the output of `/handoff <peer> --dry-run`, with paths and host names trimmed of anything private.
+Open an issue from one of the templates. For a bug, say which operating system, and paste what the toast said and the output of `ssh -o BatchMode=yes <peer> claude agents --json`, with paths and host names trimmed of anything private.
 
 Report security problems privately, as [SECURITY.md](SECURITY.md) describes, not in an issue.
 
@@ -21,7 +21,7 @@ You need [Claude Code](https://code.claude.com) with mods (function hooks) enabl
    ```
 
    Claude Code reloads the mod when you save a file, and writes its API types into `.claude-plugin/types/`.
-3. Make your change. Keep it readable: the moving itself in `hooks/handoff.sh`, and the `/handoff` command in `hooks/register.tsx`. Try a script change with `--dry-run` first.
+3. Make your change. Keep it readable: what runs on the other machine in `hooks/remote-control.sh`, and the pane in `hooks/register.tsx`. Try a script change on a throwaway session first.
 4. Add or update tests in `tests/`, and run the checks:
 
    ```sh

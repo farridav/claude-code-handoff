@@ -1,69 +1,49 @@
 # handoff
 
-Move a Claude Code session to another machine with `/handoff`. The whole conversation and the git work it touched go across over ssh, and it carries on there as a Remote Control session you open from that machine's Claude app, claude.ai/code or `claude attach`. Once it's handed off, this machine can sleep.
+Carry on a Claude Code session from another machine. The Handoff pane lists the sessions open on your other machines. For each one, either turn Remote Control on, so it stays where it is and you drive it from here, or teleport it, so a new session here takes it over and the other machine can sleep.
 
 ## Overview
 
-The Handoff pane opens when the session starts, once you've set your peers. It lists your machines, checks each one over ssh and shows which are ready. Preview one to see what would move, then hand off to it:
+The Handoff pane opens when the session starts, once you've set your peers. It asks each machine over ssh for the sessions open there: in its Claude app, in a terminal, or in the background. Each one has two actions.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/desktop-dark.png">
-  <img alt="The Handoff pane with one machine, a laptop, ready, in Claude Code Desktop" src="docs/images/desktop-light.png" width="466">
-</picture>
+**Teleport** (the download arrow; `teleport` in a terminal) copies its conversation into `~/.claude/handoff/imports/` and opens a new session in this machine's Claude app, in the same folder here, with a takeover briefing in its prompt box. Send it, and the new session:
 
-In a terminal the icons are short words. Here the laptop has been previewed:
+- reads the old conversation from the end back, until it knows what was happening and what's next;
+- brings the git work over (fetching the branch over ssh, and applying uncommitted changes only onto a clean checkout on the same commit), asking before it switches branches or touches local changes;
+- says what else is missing here (env files, config, credentials, services), recaps, and offers to stop the old session, once you say so.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/terminal-dark.png">
-  <img alt="The Handoff pane: three machines, what moves to the laptop, and a Hand off to laptop button, in a terminal" src="docs/images/terminal-light.png" width="520">
-</picture>
+It's a real session in the app, not a copy of the old one: it knows what it read, and the old conversation stays there to read again. The briefing is left for you to send, as the app's links don't send prompts themselves.
 
-- **The whole thread, not a summary.** The transcript is copied, and the session resumes under the same id with a short briefing on what moved.
-- **Git work goes too, safely.** For each repo the session worked in, its branch is created or fast-forwarded there, never rewritten. Uncommitted changes are applied only onto a clean checkout on the same commit. Anything that can't go in cleanly is parked in `~/.claude/handoff/inbox/`.
-- **Repos are found by their `origin`**, wherever they live on the other machine. One it doesn't have is created from the session's branch, with the same `origin`, at the same place under its home folder.
-- **No ssh, no problem.** If no machine answers, the desktop app asks Claude to continue the session in the cloud instead, so it keeps going with both machines asleep.
+**Remote Control** (the broadcast icon; `remote` in a terminal) turns it on for that session where it is.
 
-Each machine, then each thing that moves, has a marker:
+- **Nothing moves.** A running session can't have Remote Control switched on from outside it, so it's stopped and resumed in place, under the same name with its whole conversation, as a background session with Remote Control on.
+- **Only what can be resumed is listed.** A session whose transcript has been cleared is left out.
+- **It checks before it resumes.** If the session is back by the time it's stopped (the app restarting it), nothing is resumed and the toast says so.
 
-| Marker | Meaning |
-| --- | --- |
-| `●` green | Answered over ssh: ready to preview |
-| `●` dim | This machine. One peers list serves every machine, and each skips itself |
-| `○` | No answer within 5 seconds: asleep, offline or asking for a password |
-| `✓` | Moves as it is, or is already the same there |
-| `!` | Needs attention: part of it is parked rather than applied, and the line says where |
-| `✗` | Couldn't be sent, so it's still only here |
-
-**Preview** (the eye) changes nothing. The **Hand off to …** button appears once you've seen a preview. If a handoff stops partway, the pane says why. The full output is in the transcript when you run `/handoff <peer>`.
+Each machine is a block of its own. One that doesn't answer within 5 seconds (asleep, offline or asking for a password) says so, and this machine is left out: one peers list serves every machine.
 
 ## Commands
 
 ```
-/handoff            # open the pane and pick a machine there
-/handoff laptop     # hand off to that one straight away
-/handoff --dry-run  # preview a handoff to the first peer that answers, changing nothing
+/handoff    # open the pane and check the machines again
 ```
-
-Where no pane can be drawn, a bare `/handoff` goes to the first peer that answers.
-
-Then pick it up on the other machine. It's listed in the Claude app there with a `↪` before its title. Stop using it here: further turns fork it.
 
 ## Settings
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `peers` | blank | Your ssh host aliases, comma-separated (`desktop, laptop`), tried in order. The same list works on every machine: each one skips itself |
+| `peers` | blank | Your ssh host aliases, comma-separated (`desktop, laptop`). The same list works on every machine: each one skips itself |
 
 ## Good to know
 
-- The folders don't have to match. `~/code/shop` here can be `~/src/clients/shop` there: the session's working folder follows its repos, and the resumed session is told where everything is now.
-- Claude on the other machine trusts the working folder if it's trusted here, or a folder above it is. It's recorded there as if you'd accepted the prompt. A folder that isn't trusted here stops the handoff before it resumes, and says so.
-- Dev servers, watchers and background shells don't move. Restart them on the other side.
-- The cloud fallback needs the repo on GitHub. It carries a summary plus the pushed branch rather than the whole thread.
+- The resumed session is a background one, so it shows in `claude agents` on its machine, and `claude attach <id>` opens it in a terminal there.
+- A session that was in the middle of a turn is stopped mid-turn.
+- With Remote Control, its machine has to stay awake for you to carry on with it. Teleport it if not.
+- A teleported session's folder here is the same path under your home folder. If there's none, it starts in your home folder and says where to clone the repo.
 
 ## Installation
 
-Install it on every machine you hand off between. At the prompt of a Claude Code session:
+Install it on the machine you want to carry on from, or on each machine if you go both ways. At the prompt of a Claude Code session:
 
 ```
 /plugin install handoff --marketplace farridav/claude-code-handoff
@@ -77,59 +57,53 @@ claude plugin install handoff --marketplace farridav/claude-code-handoff
 
 In the desktop app, where `/plugin` does not run: click + next to the prompt box, then Plugins. Choose Add marketplace with `farridav/claude-code-handoff`, then Add plugin.
 
-Then set **Peers** in the mod's settings.
+Then set **Peers** in the mod's settings. The other machines don't need the mod: what runs there is sent over ssh.
 
 ## Requirements
 
 - A Claude Code build where function hooks (mods) are enabled. This API is early access and may change between releases.
 - In the desktop app, Claude Code 2.1.345 or newer: on older builds the pane's icons stop it being drawn. A terminal is fine on older ones.
-- On every machine: Claude Code, `git`, `rsync`, `python3`, `ssh` and bash 4 or newer (on a Mac, `brew install bash`).
-- ssh from each machine to the others without a password prompt: keys, Tailscale SSH or similar. The handoff runs with `BatchMode=yes`, so a prompt counts as no answer.
+- On the other machines: Claude Code, logged in (the resumed session uses its own login), `python3`, `ssh` and bash 4 or newer.
+- ssh to them without a password prompt: keys, Tailscale SSH or similar. It runs with `BatchMode=yes`, so a prompt counts as no answer.
 - macOS or Linux, including WSL. Claude Code running natively on Windows isn't covered.
 
 ## Troubleshooting
 
-**A peer shows no answer.** Try `ssh -o BatchMode=yes <peer> hostname` in a terminal. If it asks for a password or a host key, sort that out first, then press Refresh (`r`).
+**A machine shows no answer.** Try `ssh -o BatchMode=yes <peer> hostname` in a terminal. If it asks for a password or a host key, sort that out first, then press Refresh (`r`).
 
-**Every peer shows this machine.** The alias points back here. Check `HostName` for it in `~/.ssh/config`.
+**A machine is missing from the pane.** Its alias points back here, so it's taken for this machine. Check `HostName` for it in `~/.ssh/config`.
 
-**"Claude Code isn't installed on laptop".** The resume looks for `claude` on the `PATH` and in `~/.local/bin`. Install it there, or link it into `~/.local/bin`.
+**"it's still running … after being stopped".** Something restarted it: close it there, then try again.
 
-**"This session is already running on laptop".** It was handed off before and is still open there. Stop it there, then hand off again.
+**"it runs in a worktree of its own".** Turning Remote Control on for a background session means removing it from the list and resuming it, and removing one also deletes its own worktree. Run `claude attach <id>` there and `/remote-control` instead.
 
-**Something was parked.** Look in `~/.claude/handoff/inbox/<time>/` on the other machine. Each repo has `changes.patch` and `untracked.tar`, and a `README` saying where they came from. The resumed session is told about them and asks before applying them.
+**The resumed session says "Not logged in".** Run `claude` in a terminal on that machine and `/login` once.
 
 ## What it hooks
 
 | Event | What the hook does |
 | --- | --- |
 | `session.start` | Registers `/handoff` and, when peers are set, opens the pane and checks them |
-| `command.run` of `handoff` | Bare: opens the pane and checks the peers. With a peer or `--dry-run`: runs the handoff, then tells Claude the session moved, or asks it to continue in the cloud when none answered |
-| `ui.render` of the `handoff` `Pane` | Draws the machines with Preview, what moves, and the Hand off button |
+| `command.run` of `handoff` | Opens the pane and checks the machines again |
+| `ui.render` of the `handoff` `Pane` | Draws each machine's sessions with Teleport and Remote Control |
 
 ## What it calls on `$`
 
-`clock.now`, `clock.sleep`, `command.register`, `plugin.root`, `process.run` (hostname, ssh, bash), `prompt.submit` (the cloud fallback), `session.id`, `session.info`, `session.root`, `state.get`, `state.set`, `ui.open`, `ui.resolve`, `ui.status`, `ui.toast`.
+`clock.now`, `command.register`, `plugin.root`, `process.run` (hostname, ssh, bash), `state.get`, `state.set`, `ui.open`, `ui.resolve`, `ui.status`, `ui.toast`.
 
 ## Commands it runs
 
-All of them run from `hooks/handoff.sh` unless the table says otherwise. Nothing on this machine is changed.
-
 | Command | Where | When |
 | --- | --- | --- |
-| `hostname`, `ssh <peer> hostname` | Here, from the pane | At session start, on a bare `/handoff` and on Refresh |
-| `ssh <peer> hostname; echo $HOME` | Here | First, to find the first peer that answers and isn't this machine |
-| `ps`, `claude agents --json` | The peer | To check the session isn't already running there |
-| `find`, `git rev-parse`, `git remote get-url` | Both | To find the repos the session worked in, and the same repos on the peer by their `origin` |
-| `git status --porcelain`, `git diff --binary HEAD` | Both | To compare each repo's commit and uncommitted changes |
-| `git init`, `git remote add origin` | The peer | For a repo it doesn't have yet |
-| `git push <peer>:<repo> HEAD:refs/handoff/<branch>` | Here | To send the session's commits, to a ref of their own |
-| `git branch`, `git update-ref`, `git merge --ff-only`, `git checkout`, `git apply`, `tar -x` | The peer | To create or fast-forward the branch, switch to it on a clean tree and apply uncommitted work, or park it |
-| `rsync --update --backup` | Here to the peer | For the transcript, its subagent and tool-result folder, its file history, and the briefing |
-| `python3` | Both | To read whether the folder is trusted here, and record it as trusted there |
-| `claude --bg --resume <id> --remote-control` | The peer | To resume the session there |
+| `hostname` | Here | On each check, to know which peer is this machine |
+| `ssh <peer> hostname; claude agents --json` | The peer | On each check: its name and open sessions, less those with no transcript (`python3`) |
+| `scp <peer>:<transcript>` | Here, on Teleport | Copies its conversation into `~/.claude/handoff/imports/` |
+| `powershell.exe Start-Process`, `open` or `xdg-open` | Here, on Teleport | Opens `claude://code/new?folder=…&q=…`: a new session with the briefing in its box |
+| `bash hooks/remote-control.sh <id>` | The peer, on Remote Control | Sent over ssh rather than run from a copy there |
+| `kill`, or `claude stop` and `claude rm` | The peer, on Remote Control | To stop the session. `claude rm` keeps its conversation, and drops the options a background session started with |
+| `claude --bg --resume <id> --remote-control` | The peer, on Remote Control | To resume it in place with Remote Control on |
 
-`--dry-run` runs only the reads: the probe, the checks and the comparisons. It shows what each repo would get and the briefing, and pushes, copies and resumes nothing. One ssh connection is shared for the whole run, with its socket in `~/.ssh/handoff/`, readable only by you.
+Nothing on this machine is changed but the copy in `~/.claude/handoff/imports/`. Teleport changes nothing on the other machine; what the new session does there, it asks you first.
 
 ## Developing
 
@@ -139,13 +113,13 @@ Run it from a checkout:
 claude --plugin-dir /path/to/claude-code-handoff
 ```
 
-Or link the checkout into your skills folder, where Claude Code loads it in every session and reloads it as you save:
+Or link the checkout into your mods folder, where Claude Code loads it in every session and reloads it as you save:
 
 ```bash
-ln -s /path/to/claude-code-handoff ~/.claude/skills/handoff
+ln -s /path/to/claude-code-handoff ~/.claude/mods/handoff
 ```
 
-Remove the link before installing the published plugin, or both load. A mod loaded through the link doesn't read its settings, so try those with `--plugin-dir`.
+It loads as `handoff@inline`, with settings of its own. Set its peers with `echo '{"peers":"desktop"}' | claude plugin configure handoff@inline --values-stdin`, then start a new session. Disable the published plugin while the link is there (`claude plugin disable handoff@claude-code-handoff`), or both load.
 
 | Command | What it does |
 | --- | --- |
@@ -159,7 +133,7 @@ CI (`.github/workflows/build.yml`) runs `deps`, `check`, `test` and `package` on
 
 - `hooks/register.tsx` is the hooks module: `/handoff`, the pane and the peer check.
 - `hooks/ui.tsx` holds the pieces the pane is drawn with: the header, the tinted blocks and the icon buttons.
-- `hooks/handoff.sh` does the moving. Try a change to it with `--dry-run` first. Its `@ok`, `@warn` and `@fail` lines are for the pane, and are left out of the text.
+- `hooks/remote-control.sh` is what runs on the other machine. Its `[error]` lines become the toast.
 - `types/index.d.ts` is the contract for the values kept in `$.state`.
 
 ## Releasing
