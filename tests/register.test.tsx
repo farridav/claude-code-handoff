@@ -13,7 +13,7 @@ const ran = (exitCode: number, stdout: string) => ({
 
 /**
  * Stands in for the engine and the peers: this machine is `desktop`, `laptop` answers with one session open,
- * `desktop` answers as this machine, and `nas` is asleep. remote-control.sh answers `exitCode`.
+ * `desktop` answers as this machine, and `nas` is asleep. peer-check.sh answers for the peers, remote-control.sh `exitCode`.
  */
 function host(on: On, exitCode = 0, stdout = '[ok] Checkout is running on laptop with Remote Control on') {
   const calls: string[][] = []
@@ -24,7 +24,7 @@ function host(on: On, exitCode = 0, stdout = '[ok] Checkout is running on laptop
     if (e.argv[0] === 'hostname') return ran(0, 'desktop\n')
     // Teleport's copy prints where the transcript went and the folder here; the opener prints nothing.
     if (e.argv[0] === 'sh') return ran(0, e.argv[3] === 'import' ? '/home/me/.claude/handoff/imports/def-456.jsonl\n/home/me/shop\n' : '')
-    if (e.argv[0] === 'ssh') {
+    if (e.argv[0] === 'bash' && e.argv[3] === 'peer-check') {
       const peer = e.argv.at(-2)
       if (peer === 'nas') return ran(255, '')
       return ran(0, peer === 'laptop' ? `laptop.lan\n${AGENTS}\n` : 'desktop\n[]\n')
@@ -64,6 +64,19 @@ describe('the pane', () => {
     }
   })
 
+  test('sends peer-check.sh to each peer, over one ssh', { options: { peers: 'laptop' } }, async ($, on) => {
+    const { calls } = host(on)
+    await $.session.start(start)
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    await ui.press({ key: 'refresh' })
+    const argv = calls.find(call => call[3] === 'peer-check')
+    expect(argv?.slice(0, 2)).toEqual(['bash', '-c'])
+    expect(argv?.at(4)).toMatch(/\/hooks\/peer-check\.sh$/)
+    expect(argv?.filter(word => word === 'ssh')).toEqual(['ssh'])
+    expect(argv?.slice(-2)).toEqual(['laptop', 'bash -c "$(cat)" peer-check'])
+    await ui.unmount()
+  })
+
   test('/handoff with no peers set asks for some, running nothing', async ($, on) => {
     const { calls } = host(on)
     await $.session.start(start)
@@ -80,11 +93,11 @@ describe('remote control', () => {
     const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
     await ui.press({ key: 'refresh' })
     await ui.press({ key: 'remote:laptop:def-456' })
-    expect(calls.find(call => call[0] === 'bash')).toBeUndefined()
+    expect(calls.find(call => call[3] === 'remote-control')).toBeUndefined()
     expect(await ui.find({ type: 'Text', text: stopWarning(SESSION) })).toBeDefined()
     await ui.press({ key: 'cancel:laptop:def-456' })
     expect(await ui.find({ key: 'confirm:laptop:def-456' })).toBeUndefined()
-    expect(calls.find(call => call[0] === 'bash')).toBeUndefined()
+    expect(calls.find(call => call[3] === 'remote-control')).toBeUndefined()
     await ui.unmount()
   })
 
@@ -100,7 +113,7 @@ describe('remote control', () => {
     await ui.press({ key: 'refresh' })
     await ui.press({ key: 'remote:laptop:def-456' })
     await ui.press({ key: 'confirm:laptop:def-456' })
-    const argv = calls.find(call => call[0] === 'bash')
+    const argv = calls.find(call => call[3] === 'remote-control')
     expect(argv?.slice(0, 2)).toEqual(['bash', '-c'])
     expect(argv?.at(4)).toMatch(/\/hooks\/remote-control\.sh$/)
     expect(argv?.filter(word => word === 'ssh')).toEqual(['ssh'])

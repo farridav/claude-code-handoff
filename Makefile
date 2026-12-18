@@ -4,7 +4,7 @@ CLAUDE_CODE_VERSION ?= 2.1.345
 PLUGIN := handoff
 VERSION ?=
 
-.PHONY: help deps check test typecheck version package
+.PHONY: help deps check lint test typecheck version package
 
 help: ## List the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -15,8 +15,12 @@ deps: ## Install the Claude Code CLI the checks run on
 check: ## Validate the manifest, the marketplace and the hooks module
 	claude plugin validate .
 
-test: ## Run the tests in tests/ against the engine
+lint: ## Check the scripts in hooks/ and tests/ with shellcheck
+	shellcheck hooks/*.sh tests/*.sh
+
+test: ## Run the tests in tests/: the hooks module against the engine, and the scripts sent to peers
 	claude plugin test .
+	bash tests/peer-check.test.sh
 
 typecheck: ## Type-check; needs the types Claude Code writes into .claude-plugin/types/ when it loads the mod
 	@test -d .claude-plugin/types || (echo "Run 'claude --plugin-dir .' once so Claude Code writes .claude-plugin/types/" && exit 1)
