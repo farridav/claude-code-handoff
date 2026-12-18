@@ -93,11 +93,11 @@ describe('remote control', () => {
     const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
     await ui.press({ key: 'refresh' })
     await ui.press({ key: 'remote:laptop:def-456' })
-    expect(calls.find(call => call[0] === 'bash')).toBeUndefined()
+    expect(calls.find(call => call[3] === 'remote-control')).toBeUndefined()
     expect(await ui.find({ type: 'Text', text: stopWarning(SESSION) })).toBeDefined()
     await ui.press({ key: 'cancel:laptop:def-456' })
     expect(await ui.find({ key: 'confirm:laptop:def-456' })).toBeUndefined()
-    expect(calls.find(call => call[0] === 'bash')).toBeUndefined()
+    expect(calls.find(call => call[3] === 'remote-control')).toBeUndefined()
     await ui.unmount()
   })
 
